@@ -1,10 +1,10 @@
 # Validation and Test Results — Experimental Repository
 
-**Latest observed run:** December 6, 2026 (Asia/Manila)  
+**Latest observed run:** December 7, 2026 (Asia/Manila)
 **Python version:** Python 3.13.0  
-**Observed result:** 40 tests passed.
+**Observed result:** 65 tests passed.
 
-> **Scope note:** The 37 core tests validate the unchanged Mealy machine and CLI. The 3 integration tests validate only the experimental adapter/coordinator layer using simulated adapters. These results are implementation-level tests, not formal model checking, production security certification, or validation of real external services.
+> **Scope note:** The 37 core tests validate the unchanged Mealy machine and CLI. The 3 original integration tests validate the coordinator with simulated adapters. The 25 demonstrator tests exercise the local OTP, timer, session, API, and static-asset layers. These are implementation-level tests, not formal model checking, production security certification, or validation of real external services.
 
 ## 1. Test command
 
@@ -17,7 +17,7 @@ From the repository root, using the experimental repository's Python virtual env
 Observed terminal summary:
 
 ```text
-Ran 40 tests
+Ran 65 tests
 
 OK
 ```
@@ -32,7 +32,9 @@ OK
 | `test_cli.py` | 3 | Core | Consecutive CLI inputs, invalid input handling, and lowercase normalization. |
 | `test_scenarios.py` | 11 | Core validation scenarios | Derived scenarios A–K, comparing complete state and output traces. |
 | `test_integration.py` | 3 | Experimental | No-event behavior, forwarding one result, and preserving state through simulated adapters. |
-| **Total** | **40** | **37 core + 3 experimental** | |
+| `test_backend_services.py` | 19 | Experimental backend | OTP format/comparison/replacement, output flows, expiration, fake-clock timer catch-up, stale callbacks, reset, and concurrency. |
+| `test_web_api.py` | 6 | Experimental web | API privacy, one-time verification, reset, exact expiry, all 75 mappings, and frontend asset serving. |
+| **Total** | **65** | **37 core + 3 coordinator + 25 demonstrator** | |
 
 ## 3. Validation scenarios A–K
 
@@ -108,12 +110,31 @@ The `W2` failed-attempt level survives expiration and resend, so the next incorr
 
 These facts are checked through the Python implementation and unit tests. This is not a separate formal model-checker proof.
 
-## 6. Experimental integration-test boundary
+## 6. Backend-test boundary
 
-The three integration tests exercise the coordinator with simulated adapters:
+The three original integration tests exercise the coordinator with simulated adapters:
 
 - No available event returns no result and does not change machine state.
 - One available event is processed and the resulting `MachineResult` is forwarded to the output adapter.
 - Consecutive events preserve the machine's existing failed-attempt history.
 
-These tests do not verify actual OTP generation/comparison, SMS delivery, real timer scheduling, notification delivery, access-control actions, databases, network communication, concurrency, or production deployment.
+The backend tests use fake monotonic time and verify OTP comparison and replacement, single-use behavior, overdue-tick catch-up, exact-time expiration, stale timer suppression after resend/reset, and serialization of simultaneous timer and verification events. API tests verify that only the developer monitor returns the generated code and that diagram data comes from the machine's full state/input tables.
+
+No test waits for three real minutes. No test establishes production security, real SMS delivery, external account control, persistence, or multi-worker deployment behavior.
+
+## 7. Browser/manual verification
+
+The local application was opened at `http://127.0.0.1:8000/` using the single-worker Uvicorn command.
+
+Verified in the browser:
+
+- The application loaded and the backend connection indicator became connected.
+- The initial user panel showed Request OTP while the OTP-entry form remained hidden.
+- The diagram rendered 15 state nodes, and the explorer contained 75 transition rows.
+- Request and resend worked; the user panel did not display the developer monitor's code.
+- Incorrect submissions advanced the formal state, showed the one-attempt warning, and reached lockout on the third incorrect submission.
+- A correct code authenticated the session.
+- Developer reset returned the same page to `idle` without a page reload.
+- At 1440px viewport width the panels were side-by-side; at 390px they stacked vertically.
+
+Expiration and exact-boundary behavior were verified through the fake-clock automated tests; the browser was not left open for three real minutes. No claim is made that every visual state was manually inspected across browsers.

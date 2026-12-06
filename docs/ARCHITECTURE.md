@@ -2,13 +2,13 @@
 
 **Repository:** Experimental extension of the Group 5 OTP attempt-limiting Mealy machine  
 **Formal-model source of record:** Part 1 academic repository  
-**Status:** The formal machine is retained; adapter contracts and the one-event coordinator are experimental code.
+**Status:** The formal machine is retained; synchronous adapter contracts, the coordinator, and a local-only FastAPI demonstrator with a vanilla-JavaScript frontend surround it as experimental code.
 
-> **Scope boundary:** The adapter contracts, coordinator, and their integration tests are included only as a separate experiment. They are not additional features required by the submitted proposal and do not alter the formal machine. The Part 1 repository remains the official academic implementation.
+> **Scope boundary:** The full-stack demonstrator is experimental. It does not alter the formal machine or the official Part 1 academic implementation.
 
 ## 1. Architectural goal
 
-The purpose of this repository is to explore a software boundary around the existing Mealy machine. The automaton remains the central formal component. The experimental surrounding code demonstrates one possible way of obtaining discrete machine inputs and forwarding the resulting machine output to another component.
+The purpose of this repository is to demonstrate a local software boundary around the existing Mealy machine. The automaton remains the sole authority for formal transitions, outputs, failed-attempt progression, expiration states, verification success, and lockout. External services translate actions to existing input symbols and interpret machine results.
 
 The machine core must not depend on the CLI, adapter interfaces, integration coordinator, SMS gateway, OTP provider, timer service, database, or network connection.
 
@@ -32,7 +32,7 @@ flowchart TD
     F --> G
 ```
 
-The diagram represents an experimental integration boundary, not a production deployment. The current repository implements the Protocol contracts and coordinator. Tests use simulated adapters. No actual external service is connected.
+The diagram represents an experimental local deployment, not a production authentication service. The web API, in-memory OTP comparator, asynchronous timer, adapters, and coordinator are implemented. No real SMS gateway, phone, database, or account system is connected.
 
 ## 3. Formal Mealy machine core
 
@@ -113,7 +113,7 @@ The full `MachineResult` is supplied so a handler can inspect the previous state
 | `LOCK_ACC` | Deny the attempt, issue a notification, and lock the account. |
 | `NA` | Take no additional action. |
 
-The Protocol is only a contract. No production output handler is implemented.
+The Protocol remains synchronous. The concrete demo output adapter performs immediate in-memory actions and starts or cancels timer tasks without awaiting. It does not modify the machine.
 
 ## 6. Experimental integration coordinator
 
@@ -135,31 +135,63 @@ Its `process_next_event()` method performs one event cycle:
 
 It does not contain a background loop, timer, retry counter, OTP parser, or separate authentication decision logic. The caller controls when another event is requested.
 
-The integration tests use simulated adapters that provide predetermined symbols and record results. They do not send SMS messages or interact with external services.
+The demo input adapter holds at most one pending symbol. The session service sets it and calls `process_next_event()` while holding the session-level `asyncio.Lock`; all API actions and timer callbacks use this same lock. The integration coordinator and its Protocol contracts remain unchanged.
 
 ## 7. External timing boundary
 
 The mathematical machine does not count time. `T3`, `T2`, and `T1` are represented by states. The assumed external timing component supplies a `TICK` input after each 60-second interval while an OTP is active.
 
-The current repository does not implement a real timer service. Tests provide `TICK` manually as a discrete input. Any real timer, event scheduling, stale-event handling, or synchronization behavior would be separate external work and is not demonstrated by the current coordinator tests.
+The timer service uses absolute monotonic deadlines at issuance +60, +120, and +180 seconds. Both its background task and API operations call the same catch-up routine. That routine serializes with the session lock, processes every overdue `TICK` through the input adapter and coordinator, and stops on expiration. Timer generations and session identities prevent callbacks from a previous OTP or reset session from changing the current machine. Tests use an injected fake clock and do not wait real minutes.
 
-## 8. Current limitations and non-goals
+## 8. Local API and session
 
-The current experimental implementation does not include:
+FastAPI exposes separate user and developer endpoints:
 
-- Real OTP generation or OTP-string comparison.
-- SMS delivery or a telecom gateway.
-- A real clock, countdown, scheduler, or background timer.
-- Database persistence or physical network sockets.
-- Real notification delivery, access granting, or account locking.
-- An unlock, reset, or new-session event.
+- `POST /api/user/request-otp`
+- `POST /api/user/resend`
+- `POST /api/user/verify`
+- `GET /api/user/status`
+- `GET /api/developer/monitor`
+- `POST /api/developer/reset`
+
+The same FastAPI application serves the two-panel interface at `/` and its HTML, CSS, and vanilla JavaScript assets from `/static/`. The user panel consumes only user endpoints; the developer panel consumes the monitor endpoint. Both panels poll the same in-memory session. The SVG and transition explorer use state and mapping data returned by the backend rather than a JavaScript transition table.
+
+The user endpoints do not return the generated OTP. Only the local developer monitor may display it, labeled `LOCAL DEMO ONLY`. Codes and submitted values are not written to event logs or persistent storage. The monitor obtains its 15 states and 75 state/input mappings directly from the Python machine definitions.
+
+The manager owns a stable lock and replaces the session on developer reset. Reset invalidates and cancels the existing timer before constructing a new machine; callbacks must match both the current session identity and timer generation. Shutdown cancels timer tasks under the lock and awaits their completion after releasing it. Run the server with one Uvicorn worker because session state is in memory.
+
+## 9. Current limitations and non-goals
+
+The demonstrator does not include:
+
+- Real SMS delivery, phone numbers, notifications, or account access control.
+- Database persistence or production multi-worker session storage.
+- An unlock transition or a formal reset input.
 
 `VERIFIED` and `LOCKED` remain absorbing because that is what the formal tables define. Adding session reset or unlock behavior would require an explicit change to the formal input alphabet and transition/output tables and must not be introduced into the academic model without instructor approval.
 
-## 9. Source layout
+The OTP is intentionally visible in the local developer monitor for demonstration only. This prototype is not production-secure and does not claim NIST compliance.
+
+## 10. Source layout
 
 ```text
 src/
+├── adapters/
+│   ├── demo_input_adapter.py
+│   └── demo_output_adapter.py
+├── application/
+│   ├── demo_session.py
+│   └── session_manager.py
+├── services/
+│   ├── otp_service.py
+│   └── timer_service.py
+├── web/
+│   ├── app.py
+│   ├── schemas.py
+│   └── static/
+│       ├── index.html
+│       ├── app.js
+│       └── styles.css
 ├── machine/
 │   ├── states.py
 │   ├── alphabets.py
@@ -175,6 +207,8 @@ src/
     └── coordinator.py
 
 tests/
+├── test_backend_services.py
+├── test_web_api.py
 ├── test_transitions.py
 ├── test_outputs.py
 ├── test_mealy_machine.py
@@ -183,7 +217,7 @@ tests/
 └── test_integration.py
 ```
 
-## 10. Related formal documentation
+## 11. Related formal documentation
 
 - [Formal specification](FORMAL_SPECIFICATION.md) — the formal six-tuple, states, alphabets, transition/output tables, and limitations.
 - [Complete state diagram](STATE_DIAGRAM.md) — the 15 states and 75 mappings.

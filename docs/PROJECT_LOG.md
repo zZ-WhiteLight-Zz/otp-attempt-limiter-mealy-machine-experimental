@@ -178,3 +178,41 @@ Never mark a test or implementation task complete unless it has actually been pe
 - Re-ran the experimental repository test suite using Python 3.13.0: 40 tests passed (37 core tests and 3 experimental integration tests).
 - Clarified that validation scenarios A–K are test cases derived from the formal model and are not presented as eleven separately enumerated proposal requirements.
 - Clarified that this repository's integration layer is experimental and is not an expansion of the submitted academic project scope.
+
+## 2026-12-07 — Local backend demonstrator
+
+### Implemented
+
+- Added in-memory six-digit OTP generation/comparison using `secrets` and constant-time comparison.
+- Added a monotonic timer with absolute 60/120/180-second deadlines, overdue-tick catch-up, timer generations, and fake-clock support.
+- Added concrete single-pending-event and output adapters that continue to use the existing synchronous integration coordinator.
+- Added a stable session manager that serializes API/timer/reset operations, invalidates old timer callbacks on reset, and cleans up timer tasks on shutdown.
+- Added FastAPI user and developer endpoints. Only the developer monitor exposes the OTP, labeled `LOCAL DEMO ONLY`; logs omit OTP values.
+- Generated developer-monitor state and transition/output mappings from the existing Python machine tables.
+- Added FastAPI/Uvicorn runtime dependencies, HTTPX test dependency, and local launch/API documentation.
+- Updated the architecture and validation documents. No frontend assets are included in this backend phase.
+- Did not modify any formal machine module, the CLI, or the existing tests.
+
+### Verification
+
+- Python 3.13.0 complete test suite: **64 passed** (40 existing and 24 backend tests).
+- Fake-clock tests cover expiration boundaries, multi-tick catch-up, resend/reset stale callbacks, and simultaneous verification/tick events.
+- API tests cover OTP privacy, one-time verification, reset, and all 75 machine mappings.
+
+## 2026-12-07 — Interactive two-panel frontend
+
+### Implemented
+
+- Added a responsive HTML/CSS/vanilla-JavaScript user authentication panel and developer monitor, served by the existing FastAPI application.
+- Added user OTP request, resend, and verification controls with a backend-authoritative countdown and status display.
+- Rendered the state diagram and transition explorer from backend monitor data, including all 15 states and 75 mappings; no transition table is duplicated in JavaScript.
+- Added live polling, simulated output/event displays, and a developer reset control.
+- Extended the monitor response with the session identity and derived attempt-level label needed by the UI, and added routes to serve the frontend assets.
+- Updated the README, architecture, and validation documentation. The formal machine, CLI, existing tests, and existing adapter/coordinator contracts were not changed.
+
+### Verification
+
+- Python 3.13.0 complete test suite: **65 passed** (40 existing and 25 demonstrator tests).
+- Browser checks confirmed request, resend, incorrect-code warning, third-failure lockout, successful verification, reset to `idle`, 15 SVG nodes, 75 transition rows, and no OTP shown in the user panel.
+- Responsive layout was checked at 1440px (side-by-side panels) and 390px (stacked panels).
+- Expiration behavior was verified with fake-clock automated tests; no real three-minute browser wait was performed.

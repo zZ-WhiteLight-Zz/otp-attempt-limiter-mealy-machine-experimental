@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101a30">
+    <title>OTP Control Room — Authentication Demonstrator</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="OTP Control Room home">
+        <span class="brand-mark" aria-hidden="true">O</span>
+        <span>
+          <strong>OTP CONTROL ROOM</strong>
+          <small>Mealy machine demonstrator</small>
+        </span>
+      </a>
+      <div class="topbar-status">
+        <span class="local-chip"><span></span> LOCAL SIMULATION</span>
+        <span id="connectionPill" class="connection-pill" role="status">
+          <span class="connection-dot"></span>
+          Connecting…
+        </span>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">AUTHENTICATION SYSTEMS LAB</p>
+          <h1>OTP attempt limiter</h1>
+          <p class="intro-copy">
+            Explore how a finite-state machine coordinates OTP verification,
+            expiration, and account lockout.
+          </p>
+        </div>
+        <div class="scope-note">
+          <span class="scope-icon" aria-hidden="true">i</span>
+          <span>Local demonstration only. No real SMS or accounts.</span>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <section class="user-panel panel" aria-labelledby="userPanelTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">01 / USER VIEW</p>
+              <h2 id="userPanelTitle">Sign in with an OTP</h2>
+            </div>
+            <span class="panel-icon user-icon" aria-hidden="true">↗</span>
+          </div>
+
+          <p class="panel-description">
+            Request a demonstration code, then submit it for backend
+            verification. The code is not shown in this panel.
+          </p>
+
+          <div class="user-status-card">
+            <div>
+              <span class="micro-label">AUTHENTICATION STATE</span>
+              <strong id="userState" class="state-name">idle</strong>
+            </div>
+            <span id="authStatus" class="status-badge status-neutral">
+              Not authenticated
+            </span>
+          </div>
+
+          <div id="userNotice" class="notice notice-info" role="status" aria-live="polite">
+            Request an OTP to begin the demonstration.
+          </div>
+
+          <div id="userTimerCard" class="user-timer-card" hidden>
+            <div class="timer-heading">
+              <div>
+                <span class="micro-label">CODE VALIDITY</span>
+                <strong id="userPhase" class="phase-value">T3</strong>
+              </div>
+              <span id="userTicks" class="tick-counter">0 / 3 TICKS</span>
+            </div>
+            <div id="userCountdown" class="countdown" aria-label="Time remaining">
+              03:00
+            </div>
+            <div class="timer-track" aria-hidden="true">
+              <span id="timerProgress"></span>
+            </div>
+            <p class="timer-footnote">The backend timer is authoritative.</p>
+          </div>
+
+          <button id="requestOtpBtn" class="button button-primary button-wide" type="button">
+            <span aria-hidden="true">＋</span>
+            Request OTP
+          </button>
+
+          <form id="otpForm" class="otp-form" hidden>
+            <label for="otpInput">Enter your six-digit code</label>
+            <input
+              id="otpInput"
+              name="otp"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              placeholder="000000"
+              aria-describedby="otpHelp"
+            >
+            <p id="otpHelp" class="field-help">
+              Enter the demonstration code issued by the backend.
+            </p>
+            <div class="button-row">
+              <button id="verifyBtn" class="button button-primary" type="submit">
+                Verify OTP
+              </button>
+              <button id="resendBtn" class="button button-secondary" type="button">
+                Resend OTP
+              </button>
+            </div>
+          </form>
+
+          <button
+            id="replacementBtn"
+            class="button button-secondary button-wide"
+            type="button"
+            hidden
+          >
+            Request replacement OTP
+          </button>
+
+          <div class="user-footnote">
+            <span class="shield-icon" aria-hidden="true">◇</span>
+            Your code is checked by the backend. The browser never decides
+            whether it is correct.
+          </div>
+        </section>
+
+        <section class="monitor-panel panel" aria-labelledby="monitorPanelTitle">
+          <div class="monitor-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">02 / DEVELOPER VIEW</p>
+                <h2 id="monitorPanelTitle">Backend monitor</h2>
+              </div>
+              <span class="monitor-live"><span></span> LIVE SESSION</span>
+            </div>
+            <button id="resetBtn" class="button button-reset" type="button">
+              <span aria-hidden="true">↻</span>
+              Reset demo
+            </button>
+          </div>
+
+          <div class="demo-code-card">
+            <div class="code-card-heading">
+              <div>
+                <span class="demo-label"><span></span> LOCAL DEMO MODE — DEMO ONLY</span>
+                <p>Current generated OTP</p>
+              </div>
+              <span class="code-lock" aria-hidden="true">⌑</span>
+            </div>
+            <div id="monitorOtp" class="demo-code" aria-label="Developer-only OTP">
+              — — — — — —
+            </div>
+            <p id="monitorOtpStatus" class="code-caption">
+              No active code
+            </p>
+          </div>
+
+          <div class="monitor-grid">
+            <article class="monitor-stat state-stat">
+              <span class="micro-label">CURRENT FORMAL STATE</span>
+              <strong id="machineState">idle</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">FAILED-ATTEMPT LEVEL</span>
+              <strong id="attemptLevel">W0 · 0 failed</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIMER PHASE</span>
+              <strong id="monitorPhase">IDLE</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TICK COUNT</span>
+              <strong id="monitorTicks">0 / 3</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIME TO EXPIRATION</span>
+              <strong id="monitorRemaining">—</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIME TO NEXT TICK</span>
+              <strong id="monitorNextTick">—</strong>
+            </article>
+            <article class="monitor-stat auth-stat">
+              <span class="micro-label">AUTHENTICATION</span>
+              <strong id="monitorAuth">Not authenticated</strong>
+            </article>
+          </div>
+
+          <section class="transition-card" aria-labelledby="transitionTitle">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">LATEST MACHINE RESULT</p>
+                <h3 id="transitionTitle">Transition trace</h3>
+              </div>
+              <span id="lastOutputPill" class="output-pill">—</span>
+            </div>
+            <div class="transition-flow">
+              <div>
+                <span class="micro-label">PREVIOUS</span>
+                <strong id="previousState">—</strong>
+              </div>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <div>
+                <span class="micro-label">INPUT / OUTPUT</span>
+                <strong><span id="lastInput">—</span><i>/</i><span id="lastOutput">—</span></strong>
+              </div>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <div>
+                <span class="micro-label">NEXT</span>
+                <strong id="nextState">—</strong>
+              </div>
+            </div>
+            <p id="outputMeaning" class="output-meaning">
+              No machine event has been processed yet.
+            </p>
+          </section>
+
+          <section class="diagram-section" aria-labelledby="diagramTitle">
+            <div class="section-title-row diagram-title-row">
+              <div>
+                <p class="eyebrow">FORMAL MODEL / Q × Σ</p>
+                <h3 id="diagramTitle">Interactive state diagram</h3>
+                <p class="section-subtitle">
+                  All 15 states. Select an edge or mapping to inspect its result.
+                </p>
+              </div>
+              <div class="diagram-controls" aria-label="Diagram controls">
+                <button id="zoomOutBtn" type="button" aria-label="Zoom out">−</button>
+                <button id="zoomResetBtn" type="button" aria-label="Reset diagram zoom">Fit</button>
+                <button id="zoomInBtn" type="button" aria-label="Zoom in">＋</button>
+              </div>
+            </div>
+            <div id="diagramScroller" class="diagram-scroller">
+              <svg
+                id="stateDiagram"
+                class="state-diagram"
+                viewBox="0 0 1320 600"
+                role="img"
+                aria-labelledby="diagramSvgTitle diagramSvgDescription"
+              >
+                <title id="diagramSvgTitle">OTP Mealy machine state diagram</title>
+                <desc id="diagramSvgDescription">
+                  Generated from the backend's formal states and transition/output tables.
+                </desc>
+                <defs>
+                  <marker
+                    id="arrowhead"
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="4"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L8,4 L0,8 Z" class="arrowhead"></path>
+                  </marker>
+                </defs>
+                <g id="diagramLayer"></g>
+              </svg>
+            </div>
+            <div id="selectedTransition" class="selected-transition" aria-live="polite">
+              Select a transition to inspect its source, input, output, and destination.
+            </div>
+            <div class="diagram-legend">
+              <span><i class="legend-dot legend-current"></i> Current state</span>
+              <span><i class="legend-line legend-latest"></i> Most recent transition</span>
+              <span><i class="legend-line"></i> Other machine mappings</span>
+            </div>
+          </section>
+
+          <section class="explorer-section" aria-labelledby="explorerTitle">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">COMPLETE TABLE</p>
+                <h3 id="explorerTitle">Transition explorer</h3>
+              </div>
+              <span id="mappingCount" class="mapping-count">0 mappings</span>
+            </div>
+            <div class="explorer-filters">
+              <label>
+                <span class="sr-only">Filter by state</span>
+                <select id="stateFilter">
+                  <option value="">All states</option>
+                </select>
+              </label>
+              <label class="search-field">
+                <span aria-hidden="true">⌕</span>
+                <span class="sr-only">Search transitions</span>
+                <input id="mappingSearch" type="search" placeholder="Search input or output">
+              </label>
+            </div>
+            <div class="table-scroll">
+              <table class="mapping-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Source</th>
+                    <th scope="col">Input</th>
+                    <th scope="col">Output</th>
+                    <th scope="col">Destination</th>
+                  </tr>
+                </thead>
+                <tbody id="mappingRows"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="monitor-bottom-grid">
+            <section class="log-section" aria-labelledby="eventLogTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">SESSION ACTIVITY</p>
+                  <h3 id="eventLogTitle">Event log</h3>
+                </div>
+                <span class="live-small"><span></span> CHRONOLOGICAL</span>
+              </div>
+              <ol id="eventLog" class="event-log" aria-live="polite">
+                <li class="empty-log">Waiting for the first machine event…</li>
+              </ol>
+            </section>
+
+            <section class="actions-section" aria-labelledby="actionsTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">OUTPUT ADAPTER</p>
+                  <h3 id="actionsTitle">Simulated actions</h3>
+                </div>
+              </div>
+              <p class="simulation-note">
+                These effects are local simulations. No real SMS or account system is connected.
+              </p>
+              <div id="outputActions" class="output-actions">
+                <p class="empty-actions">No output actions yet.</p>
+              </div>
+            </section>
+          </div>
+
+          <p id="monitorError" class="monitor-error" role="status" aria-live="polite" hidden></p>
+        </section>
+      </div>
+
+      <footer class="page-footer">
+        <span>Experimental demonstrator · Mealy machine remains authoritative</span>
+        <span>Local only · Not production-secure · No NIST compliance claim</span>
+      </footer>
+    </main>
+  </body>
+</html>
