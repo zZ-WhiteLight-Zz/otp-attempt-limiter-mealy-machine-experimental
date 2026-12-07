@@ -4,7 +4,7 @@ This diagram is a simplified visual companion to the [complete state diagram](ST
 
 **Edge-label format:** `INPUT / OUTPUT`
 
-~~~mermaid
+```mermaid
 flowchart TB
     idle([idle]) -->|REQ_OTP / SEND_SMS| W0_T3
 
@@ -37,7 +37,7 @@ flowchart TB
     W1_T2 -->|OTP_BAD / LOCK_WARN| W2_T2
     W1_T1 -->|OTP_BAD / LOCK_WARN| W2_T1
 
-    W2_T3 -->|OTP_BAD / LOCK_ACC| locked(((locked)))
+    W2_T3 -->|OTP_BAD / LOCK_ACC| locked["locked"]
     W2_T2 -->|OTP_BAD / LOCK_ACC| locked
     W2_T1 -->|OTP_BAD / LOCK_ACC| locked
 
@@ -45,7 +45,8 @@ flowchart TB
     expired_W1 -->|REQ_OTP or RESEND / SEND_SMS| W1_T3
     expired_W2 -->|REQ_OTP or RESEND / SEND_SMS| W2_T3
 
-    verified(((verified)))
+    verified["verified"]
+
     W0_T3 -.->|OTP_OK / GRANT_ACC| verified
     W0_T2 -.->|OTP_OK / GRANT_ACC| verified
     W0_T1 -.->|OTP_OK / GRANT_ACC| verified
@@ -56,9 +57,14 @@ flowchart TB
     W2_T2 -.->|OTP_OK / GRANT_ACC| verified
     W2_T1 -.->|OTP_OK / GRANT_ACC| verified
 
-    classDef terminal fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
-    class verified,locked terminal
-~~~
+    classDef success fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
+    classDef lockout fill:#ffebee,stroke:#c62828,color:#b71c1c
+
+    class verified success
+    class locked lockout
+```
+
+**Diagram notation:** `verified` and `locked` are displayed as ordinary rectangular states. Their different colors distinguish their outcomes: green for successful verification and red for account lockout. These visual styles do not indicate accepting or final states.
 
 ## Rules summarized outside the main paths
 
@@ -68,15 +74,13 @@ The following transitions are part of the formal machine but are omitted as repe
 
 In `idle`, `OTP_OK`, `OTP_BAD`, `RESEND`, and `TICK` each produce `NA` and leave the machine in `idle`. Only `REQ_OTP` starts the active authentication flow.
 
-The following transitions are part of the formal machine but are omitted as repeated self-loops or grouped rules to keep the presentation figure readable. They are not removed from the implementation or the complete diagram.
-
 ### Active-state resend
 
 For every active state `Wn_Tx`:
 
-- Input: `RESEND`
-- Output: `SEND_SMS`
-- Destination: the same failed-attempt level at T3 (`Wn_T3`).
+- **Input:** `RESEND`
+- **Output:** `SEND_SMS`
+- **Destination:** The same failed-attempt level at T3 (`Wn_T3`).
 
 The W level is preserved. If the current state is already `Wn_T3`, this is a self-loop that still outputs `SEND_SMS`.
 
@@ -88,9 +92,14 @@ For every active state, `REQ_OTP` produces `NA` and leaves the state unchanged. 
 
 In each `expired_Wn` state, `OTP_OK`, `OTP_BAD`, and `TICK` produce `NA` and leave the state unchanged.
 
-### Absorbing states
+### Absorbing outcome states
 
-Both `verified` and `locked` self-loop for all five input symbols, always producing `NA`.
+`verified` and `locked` are ordinary states in the Mealy machine. They are **not accepting or final states**.
+
+- `verified` represents successful authentication. It is entered through `OTP_OK / GRANT_ACC`.
+- `locked` represents account lockout. It is entered through `OTP_BAD / LOCK_ACC`.
+
+Both states are absorbing: all five input symbols produce `NA` and leave the machine in the same state.
 
 ## How to explain the figure
 
@@ -99,7 +108,7 @@ Both `verified` and `locked` self-loop for all five input symbols, always produc
 3. Each `TICK` advances the validity interval from T3 to T2 to T1, then to the corresponding expired state.
 4. Resending or requesting a replacement after expiration restores T3 while preserving W. The failed-attempt history is never reset by replacement or expiration.
 5. A correct OTP from any active state moves to `verified` and outputs `GRANT_ACC`.
-6. `verified` and `locked` are absorbing in this model.
+6. `verified` and `locked` are absorbing outcome states. The formal Mealy machine does not define a set of accepting states.
 
 ## Scope
 
