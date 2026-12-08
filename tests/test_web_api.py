@@ -30,16 +30,70 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("generated_otp", response.json())
         self.assertNotIn("otp", response.json())
+        self.assertEqual(response.json()["status"]["time_elapsed_seconds"], 0)
 
         monitor = await self.client.get("/api/developer/monitor")
         code = monitor.json()["generated_otp"]
         self.assertRegex(code, r"^\d{6}$")
         self.assertEqual(monitor.json()["demo_mode_label"], "LOCAL DEMO ONLY")
+        self.assertEqual(monitor.json()["time_elapsed_seconds"], 0)
 
         status = await self.client.get("/api/user/status")
         self.assertEqual(status.status_code, 200)
         self.assertNotIn(code, status.text)
         self.assertNotIn(code, monitor.json()["event_log"].__str__())
+
+    async def test_elapsed_time_api_field_tracks_and_freezes_for_user_and_monitor(self):
+        now = [0.0]
+
+        async def never_wake(_delay: float) -> None:
+            await asyncio.Future()
+
+        manager = SessionManager(clock=lambda: now[0], sleep=never_wake)
+        app = create_app(manager_factory=lambda: manager)
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        client = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        )
+        try:
+            initial = await client.get("/api/user/status")
+            self.assertIsNone(initial.json()["time_elapsed_seconds"])
+
+            request = await client.post("/api/user/request-otp")
+            self.assertEqual(request.json()["status"]["time_elapsed_seconds"], 0)
+            self.assertNotIn("generated_otp", request.json())
+
+            now[0] = 37.8
+            user_status = await client.get("/api/user/status")
+            monitor = await client.get("/api/developer/monitor")
+            self.assertEqual(user_status.json()["time_elapsed_seconds"], 37)
+            self.assertEqual(monitor.json()["time_elapsed_seconds"], 37)
+
+            code = monitor.json()["generated_otp"]
+            now[0] = 48.2
+            verified = await client.post(
+                "/api/user/verify",
+                json={"code": code},
+            )
+            self.assertEqual(
+                verified.json()["status"]["time_elapsed_seconds"],
+                48,
+            )
+            self.assertNotIn(code, verified.text)
+
+            now[0] = 100.0
+            stopped_user_status = await client.get("/api/user/status")
+            stopped_monitor = await client.get("/api/developer/monitor")
+            self.assertEqual(
+                stopped_user_status.json()["time_elapsed_seconds"],
+                48,
+            )
+            self.assertEqual(stopped_monitor.json()["time_elapsed_seconds"], 48)
+        finally:
+            await client.aclose()
+            await lifespan.__aexit__(None, None, None)
 
     async def test_api_verifies_correct_code_and_prevents_reuse(self):
         await self.client.post("/api/user/request-otp")

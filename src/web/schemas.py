@@ -21,6 +21,7 @@ class UserStatusResponse(BaseModel):
     tick_count: int
     time_remaining_seconds: int | None
     time_until_next_tick_seconds: int | None
+    time_elapsed_seconds: int | None
 
 
 class ActionResponse(BaseModel):
