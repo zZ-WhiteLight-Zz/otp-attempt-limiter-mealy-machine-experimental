@@ -42,7 +42,54 @@
         </div>
       </div>
 
-      <div class="workspace">
+      <nav class="main-navigation" aria-label="Main navigation">
+        <button
+          id="simulatorNavButton"
+          class="navigation-button is-active"
+          type="button"
+          aria-current="page"
+        >
+          Simulator
+        </button>
+        <button
+          id="transitionTableNavButton"
+          class="navigation-button"
+          type="button"
+        >
+          Transition Table
+        </button>
+      </nav>
+
+      <section id="simulatorView" class="application-view">
+        <div class="mode-selector" role="tablist" aria-label="Simulator mode">
+          <button
+            id="realLifeModeButton"
+            class="mode-button is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="realLifeMode"
+          >
+            Real-Life Mode
+          </button>
+          <button
+            id="manualModeButton"
+            class="mode-button"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="manualMode"
+          >
+            Manual Input Mode
+          </button>
+        </div>
+
+        <div
+          id="realLifeMode"
+          class="mode-view workspace"
+          role="tabpanel"
+          aria-labelledby="realLifeModeButton"
+        >
         <section class="user-panel panel" aria-labelledby="userPanelTitle">
           <div class="panel-heading">
             <div>
@@ -134,7 +181,11 @@
           </div>
         </section>
 
-        <section class="monitor-panel panel" aria-labelledby="monitorPanelTitle">
+        <section
+          id="machineDiagnostics"
+          class="monitor-panel panel"
+          aria-labelledby="monitorPanelTitle"
+        >
           <div class="monitor-heading">
             <div class="panel-heading">
               <div>
@@ -225,7 +276,7 @@
             </p>
           </section>
 
-          <section class="diagram-section" aria-labelledby="diagramTitle">
+          <section id="diagramSection" class="diagram-section" aria-labelledby="diagramTitle">
             <div class="section-title-row diagram-title-row">
               <div>
                 <p class="eyebrow">FORMAL MODEL / Q × Σ</p>
@@ -277,42 +328,6 @@
             </div>
           </section>
 
-          <section class="explorer-section" aria-labelledby="explorerTitle">
-            <div class="section-title-row">
-              <div>
-                <p class="eyebrow">COMPLETE TABLE</p>
-                <h3 id="explorerTitle">Transition explorer</h3>
-              </div>
-              <span id="mappingCount" class="mapping-count">0 mappings</span>
-            </div>
-            <div class="explorer-filters">
-              <label>
-                <span class="sr-only">Filter by state</span>
-                <select id="stateFilter">
-                  <option value="">All states</option>
-                </select>
-              </label>
-              <label class="search-field">
-                <span aria-hidden="true">⌕</span>
-                <span class="sr-only">Search transitions</span>
-                <input id="mappingSearch" type="search" placeholder="Search input or output">
-              </label>
-            </div>
-            <div class="table-scroll">
-              <table class="mapping-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Source</th>
-                    <th scope="col">Input</th>
-                    <th scope="col">Output</th>
-                    <th scope="col">Destination</th>
-                  </tr>
-                </thead>
-                <tbody id="mappingRows"></tbody>
-              </table>
-            </div>
-          </section>
-
           <div class="monitor-bottom-grid">
             <section class="log-section" aria-labelledby="eventLogTitle">
               <div class="section-title-row">
@@ -345,7 +360,70 @@
 
           <p id="monitorError" class="monitor-error" role="status" aria-live="polite" hidden></p>
         </section>
-      </div>
+        </div>
+
+        <section
+          id="manualMode"
+          class="mode-view"
+          role="tabpanel"
+          aria-labelledby="manualModeButton"
+          hidden
+        >
+          <section class="manual-placeholder panel" aria-labelledby="manualModeTitle">
+            <p class="eyebrow">PYTHON-OWNED SIMULATION</p>
+            <h2 id="manualModeTitle">Manual Input Mode</h2>
+            <p>
+              Manual Input Mode will submit formal machine inputs to the Python
+              backend. Its input controls and API interactions will be added in
+              the next implementation step.
+            </p>
+          </section>
+          <div id="manualDiagramMount" class="manual-diagram-mount"></div>
+        </section>
+      </section>
+
+      <section id="transitionTableView" class="application-view" hidden>
+        <section class="transition-table-page panel" aria-labelledby="explorerTitle">
+          <div class="section-title-row">
+            <div>
+              <p class="eyebrow">FORMAL MACHINE</p>
+              <h2 id="explorerTitle">Transition Table</h2>
+              <p class="section-subtitle">
+                Search and filter the complete formal state, input, output, and destination mappings.
+              </p>
+            </div>
+            <span id="mappingCount" class="mapping-count">0 mappings</span>
+          </div>
+          <section class="explorer-section" aria-label="Transition mappings">
+            <div class="explorer-filters">
+              <label>
+                <span class="sr-only">Filter by state</span>
+                <select id="stateFilter">
+                  <option value="">All states</option>
+                </select>
+              </label>
+              <label class="search-field">
+                <span aria-hidden="true">⌕</span>
+                <span class="sr-only">Search transitions</span>
+                <input id="mappingSearch" type="search" placeholder="Search input or output">
+              </label>
+            </div>
+            <div class="table-scroll">
+              <table class="mapping-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Source</th>
+                    <th scope="col">Input</th>
+                    <th scope="col">Output</th>
+                    <th scope="col">Destination</th>
+                  </tr>
+                </thead>
+                <tbody id="mappingRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </section>
 
       <footer class="page-footer">
         <span>Experimental demonstrator · Mealy machine remains authoritative</span>

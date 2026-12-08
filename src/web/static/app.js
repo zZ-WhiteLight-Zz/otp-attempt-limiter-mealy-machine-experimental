@@ -39,6 +39,17 @@ const state = {
 };
 
 const elements = {
+  simulatorNavButton: document.querySelector("#simulatorNavButton"),
+  transitionTableNavButton: document.querySelector("#transitionTableNavButton"),
+  simulatorView: document.querySelector("#simulatorView"),
+  transitionTableView: document.querySelector("#transitionTableView"),
+  realLifeModeButton: document.querySelector("#realLifeModeButton"),
+  manualModeButton: document.querySelector("#manualModeButton"),
+  realLifeMode: document.querySelector("#realLifeMode"),
+  manualMode: document.querySelector("#manualMode"),
+  monitorBottomGrid: document.querySelector(".monitor-bottom-grid"),
+  manualDiagramMount: document.querySelector("#manualDiagramMount"),
+  diagramSection: document.querySelector("#diagramSection"),
   connectionPill: document.querySelector("#connectionPill"),
   userState: document.querySelector("#userState"),
   authStatus: document.querySelector("#authStatus"),
@@ -127,6 +138,40 @@ function setNotice(message, kind = "info") {
 function setMonitorError(message) {
   elements.monitorError.hidden = !message;
   elements.monitorError.textContent = message || "";
+}
+
+function showMainView(view) {
+  const simulatorVisible = view === "simulator";
+  elements.simulatorView.hidden = !simulatorVisible;
+  elements.transitionTableView.hidden = simulatorVisible;
+  elements.simulatorNavButton.classList.toggle("is-active", simulatorVisible);
+  elements.transitionTableNavButton.classList.toggle("is-active", !simulatorVisible);
+  if (simulatorVisible) {
+    elements.simulatorNavButton.setAttribute("aria-current", "page");
+    elements.transitionTableNavButton.removeAttribute("aria-current");
+  } else {
+    elements.transitionTableNavButton.setAttribute("aria-current", "page");
+    elements.simulatorNavButton.removeAttribute("aria-current");
+  }
+}
+
+function showSimulatorMode(mode) {
+  const manualVisible = mode === "manual";
+  elements.realLifeMode.hidden = manualVisible;
+  elements.manualMode.hidden = !manualVisible;
+  elements.realLifeModeButton.classList.toggle("is-active", !manualVisible);
+  elements.manualModeButton.classList.toggle("is-active", manualVisible);
+  elements.realLifeModeButton.setAttribute("aria-selected", String(!manualVisible));
+  elements.manualModeButton.setAttribute("aria-selected", String(manualVisible));
+
+  if (manualVisible) {
+    elements.manualDiagramMount.append(elements.diagramSection);
+  } else if (
+    elements.diagramSection.parentElement !==
+    elements.monitorBottomGrid.parentElement
+  ) {
+    elements.monitorBottomGrid.before(elements.diagramSection);
+  }
 }
 
 async function refreshSession() {
@@ -867,6 +912,18 @@ elements.otpInput.addEventListener("input", () => {
 });
 elements.resetBtn.addEventListener("click", () => {
   void resetDemo();
+});
+elements.simulatorNavButton.addEventListener("click", () => {
+  showMainView("simulator");
+});
+elements.transitionTableNavButton.addEventListener("click", () => {
+  showMainView("transition-table");
+});
+elements.realLifeModeButton.addEventListener("click", () => {
+  showSimulatorMode("real-life");
+});
+elements.manualModeButton.addEventListener("click", () => {
+  showSimulatorMode("manual");
 });
 elements.stateFilter.addEventListener("change", renderMappingRows);
 elements.mappingSearch.addEventListener("input", renderMappingRows);
