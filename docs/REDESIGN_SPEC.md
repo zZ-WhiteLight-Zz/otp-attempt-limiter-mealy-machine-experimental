@@ -1,7 +1,7 @@
 # OTP Mealy Machine Simulator — Redesign Specification
 
 **Status:** Approved — implementation baseline
-**Scope:** Frontend navigation, presentation, and mode behavior around the existing Python machine and services. This specification does not change the formal machine or claim that proposed frontend behavior is already implemented.
+**Scope:** Frontend navigation, presentation, mode behavior, and the additive Python-owned Manual Input session/API around the existing Python machine and services. This specification does not change the formal machine or claim that proposed frontend or API behavior is already implemented.
 
 ## 1. Purpose and local-demo notice
 
@@ -117,14 +117,27 @@ Display these five input controls together in one Inputs section:
 - `RESEND`
 - `TICK`
 
-Do not introduce a second collapsible input toolbar. Every input must be processed by the Python Mealy machine using `POST /api/simulator/process`. The frontend must not implement a separate hardcoded JavaScript transition or output function.
+Do not introduce a second collapsible input toolbar. Each input must be submitted individually to the Python-owned manual session using `POST /api/manual/input`. The frontend must not implement a separate hardcoded JavaScript transition or output function.
 
-The existing process endpoint accepts a formal `state` and a non-empty list of input symbols, and returns transition rows. The existing `GET /api/simulator/model` endpoint exposes the transition and output mappings. The process endpoint does not retain a session, timer, or trace between calls; the manual frontend session supplies its current formal state on each request and stores the returned transition results for display. Passing a current state continues or restores that manual sequence; it does not redefine the formal initial state `q0`, which remains `IDLE`. The frontend must never introduce a new formal initial state and must not infer transition results locally.
+The Manual Input Mode API is additive and is **planned, not yet implemented**:
+
+| Endpoint | Request | Behavior and response |
+|---|---|---|
+| `GET /api/manual/status` | None | Returns the current ManualSession snapshot. |
+| `POST /api/manual/configure` | `{ "tick_duration_seconds": 30 }` | Configures the selected positive whole-number TICK duration before the first successfully processed input; returns the updated snapshot. |
+| `POST /api/manual/input` | `{ "input": "OTP_BAD" }` | Processes exactly one formal input through the session's Python MealyMachine. Returns the actual transition result and the updated ManualSession snapshot. |
+| `POST /api/manual/reset` | None | Resets only the ManualSession and returns its fresh snapshot. This is an out-of-band operation, not a formal machine input. |
+
+The input response contains the Python result (`previous_state`, `input`, `output`, and `next_state`) and the updated session snapshot, including the latest transition and ordered history with step numbers. The snapshot exposes current state, selected and frozen TICK durations, total validity when available, elapsed and remaining seconds, timer active state, timing status, active tick count, step count, latest transition, and transition history. The frontend submits configuration, inputs, and reset requests, then presents the returned data; it does not supply or recreate the machine's current state.
+
+The read-only `GET /api/simulator/model` endpoint is also planned for the State Diagram and Transition Table to obtain the formal states and mappings from Python. It does not process inputs or mutate either session. Neither this model endpoint nor the manual endpoints are implemented by the current web API.
 
 ### Manual timer behavior
 
 - A manual `TICK` submits exactly one `TICK` symbol to the Python machine; one click must not batch multiple ticks.
 - Each processed `TICK` advances the formal state according to the machine's existing transition function.
+- Python's `ManualSession` owns the machine, timing metadata, latest transition, and transition history for Manual Input Mode. It processes inputs serially and returns the actual Python transition and updated snapshot.
+- Manual Input Mode has no background timer; elapsed and remaining values change only in response to successfully processed manual inputs.
 - Only a successfully processed `SEND_SMS` output starts or restarts the manual validity timer.
 - Each `TICK` processed while the manual timer is active advances manual validity elapsed time by exactly the frozen configured positive whole-number duration. Remaining validity is reduced by the same duration.
 - A `TICK` submitted while the timer is inactive still goes through the Python machine, but does not advance OTP-validity elapsed time.
@@ -197,28 +210,28 @@ ApplicationShell
         └── StateDiagram (shared component)
 ```
 
-`TransitionMonitor` and `StateDiagram` are reusable components composed into both modes, not children exclusive to Manual Input Mode. They receive the selected mode's current session data. `RealLifeMode` and `ManualInputMode` use separate state containers/adapters so that a mode switch preserves each mode's own state. The Transition Table reads the formal mappings from the backend model endpoint rather than becoming another source of machine behavior.
+`TransitionMonitor` and `StateDiagram` are reusable components composed into both modes, not children exclusive to Manual Input Mode. They receive the selected mode's session data. `RealLifeMode` and `ManualInputMode` use separate API adapters and presentation state; Python owns each mode's machine session. Switching views preserves both backend sessions and must not issue a reset. The Transition Table reads the formal mappings from the planned backend model endpoint rather than becoming another source of machine behavior.
 
 ## 9. Mode APIs and session separation
 
-| Mode/view | Existing backend calls | Session/state responsibility |
+| Mode/view | Backend calls | Session/state responsibility |
 |---|---|---|
-| Real-Life user experience | User request, resend, verify, and status endpoints | `SessionManager` owns the current `DemoSession`; the backend owns the machine, generated OTP, OTP comparison, and real timer. The user panel displays elapsed and remaining time. |
-| Real-Life diagnostics | `GET /api/developer/monitor` | Reads the same backend demo session; it is diagnostic-only and may expose the generated code labeled `LOCAL DEMO ONLY`. Displays tick count and timer status/latest timer event, without duplicating user-panel elapsed/remaining values. The response requires the additive `time_elapsed_seconds` enhancement described above. |
-| Real-Life reset | `POST /api/developer/reset` | Replaces the existing backend demonstration session and resets its timer using `SessionManager.reset()`. |
-| Manual Input Mode | `GET /api/simulator/model`; `POST /api/simulator/process` for every submitted symbol | Manual UI owns its independent current-state value, trace, and timing metadata. The Python endpoint computes each transition but does not persist this session. |
-| Transition Table | `GET /api/simulator/model` | Displays formal mappings; it does not process inputs or mutate either mode's session. |
+| Real-Life user experience | Existing user request, resend, verify, and status endpoints | `SessionManager` owns the current `DemoSession`, which owns its own `MealyMachine`. The backend owns OTP generation/comparison and the automatic real-life timer. The user panel displays elapsed and remaining time. |
+| Real-Life diagnostics | `GET /api/developer/monitor` | Reads the same Real-Life session; it is diagnostic-only and may expose the generated code labeled `LOCAL DEMO ONLY`. Displays tick count and timer status/latest timer event, without duplicating user-panel elapsed/remaining values. The response requires the additive `time_elapsed_seconds` enhancement described above. |
+| Real-Life reset | `POST /api/developer/reset` | Replaces only the Real-Life demo session and resets its timer using `SessionManager.reset()`. |
+| Manual Input Mode | Planned `GET /api/manual/status`, `POST /api/manual/configure`, `POST /api/manual/input`, and `POST /api/manual/reset` | A Python `ManualSession` owns its independent `MealyMachine`, selected/frozen TICK duration, elapsed/remaining timing metadata, and transition history. Each submitted input is processed by Python; no background timer runs for this session. |
+| Transition Table | Planned `GET /api/simulator/model` | Displays formal mappings; it does not process inputs or mutate either mode's session. |
 
-Real-Life Mode and Manual Input Mode must not share mutable session state. Manual inputs must not call or reset the real-life `SessionManager`; real-life actions must not change the manual mode's current state, trace, selected duration, or timer display. Conversely, mode switching alone must not issue a reset.
+Real-Life Mode and Manual Input Mode must never share machine instances, history, timer metadata, or reset operations. Manual inputs must not call or reset the Real-Life `SessionManager`; Real-Life actions must not change the ManualSession's machine state, trace, selected duration, or timer display. Both sessions use the same formal machine implementation, but each owns a separate instance. The Python backend is authoritative for every transition; vanilla JavaScript submits configuration/input/reset requests and presents returned data without implementing machine behavior.
 
-The current backend `SessionManager` contains one in-memory current demo session per application process, not a per-browser session store. The redesign must not claim per-user or multi-browser isolation that the existing backend does not provide. The deployment remains the existing local, single-worker demonstration unless backend session architecture is separately approved and implemented.
+Both sessions are in memory and shared by clients using the same application process; they are not per-browser or per-user sessions. This is acceptable for a local, single-presenter academic demonstration, but the redesign must not claim multi-user isolation. Keep the existing single-worker deployment requirement.
 
 ## 10. Reset behavior
 
 Both modes provide a clearly labeled **Reset Simulation** action, scoped to the currently active mode:
 
 - **Real-Life Mode:** call `POST /api/developer/reset`. The existing manager invalidates the current OTP, resets its timer, and replaces the `DemoSession` with a fresh machine at `idle`. This is session replacement, not a formal machine input.
-- **Manual Input Mode:** reset only the manual session view to `idle`; clear its trace and latest transition, elapsed/remaining timer metadata, and frozen duration selection. Allow selection of a new duration before starting again. Do not call the real-life reset endpoint.
+- **Manual Input Mode:** call `POST /api/manual/reset` to reset only the Python ManualSession to `idle`; clear its trace and latest transition, elapsed/remaining timer metadata, frozen duration, and active tick count. Preserve the selected TICK duration while making it configurable again, so the user may retain or choose a new duration. Do not call the Real-Life reset endpoint.
 
 Neither reset adds an input symbol or changes the formal machine. Do not use reset to mutate the formal transition/output tables.
 
@@ -228,7 +241,7 @@ Neither reset adds an input symbol or changes the formal machine. Do not use res
 
 `M = (Q, Σ, Δ, δ, λ, q0)`
 
-The formal initial state `q0` remains `IDLE`. The manual process endpoint may receive the caller's current state to continue or restore a simulation sequence; that state is not a new initial state. The frontend must never introduce a different formal initial state.
+The formal initial state `q0` remains `IDLE`. Each new `ManualSession` owns a new `MealyMachine` that starts at `IDLE`; subsequent inputs continue that Python-owned instance. The frontend does not send machine state or define a new initial state.
 
 Preserve exactly:
 
@@ -247,7 +260,8 @@ Manual TICK-duration configuration changes only how much external simulation tim
 - Do not add a separate hardcoded JavaScript Mealy machine.
 - Do not let a frontend failed-attempt counter control inputs or machine behavior. Any displayed level must be derived from the current formal state/result.
 - Reuse existing backend services, APIs, and shared frontend components wherever possible.
-- Do not describe a proposed frontend behavior as an existing backend capability. In particular, adding `time_elapsed_seconds` to user status and developer monitor is a required additive backend enhancement; manual timing/session metadata is frontend-owned with the current stateless process endpoint; the existing real-life timer remains fixed at 60 seconds.
+- Do not describe a proposed behavior as an existing backend capability. In particular, adding `time_elapsed_seconds` to user status and developer monitor is a required additive backend enhancement; the ManualSession API endpoints described above are planned and not yet implemented. The existing Real-Life timer remains fixed at 60 seconds.
+- Keep Manual Input Mode's machine, selected/frozen duration, timing metadata, and history in its independent Python `ManualSession`; do not make the frontend the source of truth for these values.
 - Keep the generated OTP out of the user-facing panel and user API responses.
 - Ensure that each mode's reset and actions leave the other mode unchanged.
 - Ensure each manual input, including `TICK`, is processed by Python and that the UI reflects the returned result.
