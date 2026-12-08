@@ -5,6 +5,13 @@ const API = {
   userStatus: "/api/user/status",
   monitor: "/api/developer/monitor",
   reset: "/api/developer/reset",
+  manualStatus: "/api/manual/status",
+  manualConfigure: "/api/manual/configure",
+  manualInput: "/api/manual/input",
+  manualReset: "/api/manual/reset",
+  manualTimerStart: "/api/manual/timer/start",
+  manualTimerPause: "/api/manual/timer/pause",
+  manualTimerResume: "/api/manual/timer/resume",
 };
 
 const OUTPUT_MEANINGS = {
@@ -19,6 +26,7 @@ const OUTPUT_MEANINGS = {
 const state = {
   actionInFlight: false,
   polling: false,
+  activeSimulatorMode: "real-life",
   userStatus: null,
   monitor: null,
   sessionId: null,
@@ -38,7 +46,56 @@ const state = {
   dragging: null,
 };
 
+const manualState = {
+  manualSession: null,
+  manualActionInFlight: false,
+  tickDurationDraftDirty: false,
+  statusRequestInFlight: false,
+  snapshotRevision: 0,
+  viewGeneration: 0,
+  pollingTimer: null,
+};
+
 const elements = {
+  simulatorNavButton: document.querySelector("#simulatorNavButton"),
+  transitionTableNavButton: document.querySelector("#transitionTableNavButton"),
+  simulatorView: document.querySelector("#simulatorView"),
+  transitionTableView: document.querySelector("#transitionTableView"),
+  realLifeModeButton: document.querySelector("#realLifeModeButton"),
+  manualModeButton: document.querySelector("#manualModeButton"),
+  realLifeMode: document.querySelector("#realLifeMode"),
+  manualMode: document.querySelector("#manualMode"),
+  monitorBottomGrid: document.querySelector(".monitor-bottom-grid"),
+  manualDiagramMount: document.querySelector("#manualDiagramMount"),
+  diagramSection: document.querySelector("#diagramSection"),
+  manualNotice: document.querySelector("#manualNotice"),
+  manualConfigurationForm: document.querySelector("#manualConfigurationForm"),
+  manualTickDuration: document.querySelector("#manualTickDuration"),
+  manualConfigureBtn: document.querySelector("#manualConfigureBtn"),
+  manualDurationStatus: document.querySelector("#manualDurationStatus"),
+  manualInputButtons: document.querySelectorAll("[data-manual-input]"),
+  manualResetBtn: document.querySelector("#manualResetBtn"),
+  manualStartTimerBtn: document.querySelector("#manualStartTimerBtn"),
+  manualPauseTimerBtn: document.querySelector("#manualPauseTimerBtn"),
+  manualResumeTimerBtn: document.querySelector("#manualResumeTimerBtn"),
+  manualCurrentState: document.querySelector("#manualCurrentState"),
+  manualSelectedDuration: document.querySelector("#manualSelectedDuration"),
+  manualFrozenDuration: document.querySelector("#manualFrozenDuration"),
+  manualElapsedTime: document.querySelector("#manualElapsedTime"),
+  manualRemainingTime: document.querySelector("#manualRemainingTime"),
+  manualTotalValidity: document.querySelector("#manualTotalValidity"),
+  manualTimerStatus: document.querySelector("#manualTimerStatus"),
+  manualTimeUntilNextTick: document.querySelector("#manualTimeUntilNextTick"),
+  manualActiveTickCount: document.querySelector("#manualActiveTickCount"),
+  manualStepCount: document.querySelector("#manualStepCount"),
+  manualTransitionEmpty: document.querySelector("#manualTransitionEmpty"),
+  manualLatestTransition: document.querySelector("#manualLatestTransition"),
+  manualPreviousState: document.querySelector("#manualPreviousState"),
+  manualLastInput: document.querySelector("#manualLastInput"),
+  manualLastOutput: document.querySelector("#manualLastOutput"),
+  manualNextState: document.querySelector("#manualNextState"),
+  manualTransitionStep: document.querySelector("#manualTransitionStep"),
+  manualOutputMeaning: document.querySelector("#manualOutputMeaning"),
   connectionPill: document.querySelector("#connectionPill"),
   userState: document.querySelector("#userState"),
   authStatus: document.querySelector("#authStatus"),
@@ -107,7 +164,9 @@ async function requestJson(url, options = {}) {
     const detail = payload && typeof payload.detail === "string"
       ? payload.detail
       : `Request failed with status ${response.status}.`;
-    throw new Error(detail);
+    const error = new Error(detail);
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -127,6 +186,313 @@ function setNotice(message, kind = "info") {
 function setMonitorError(message) {
   elements.monitorError.hidden = !message;
   elements.monitorError.textContent = message || "";
+}
+
+function showMainView(view) {
+  const simulatorVisible = view === "simulator";
+  elements.simulatorView.hidden = !simulatorVisible;
+  elements.transitionTableView.hidden = simulatorVisible;
+  elements.simulatorNavButton.classList.toggle("is-active", simulatorVisible);
+  elements.transitionTableNavButton.classList.toggle("is-active", !simulatorVisible);
+  if (simulatorVisible) {
+    elements.simulatorNavButton.setAttribute("aria-current", "page");
+    elements.transitionTableNavButton.removeAttribute("aria-current");
+  } else {
+    elements.transitionTableNavButton.setAttribute("aria-current", "page");
+    elements.simulatorNavButton.removeAttribute("aria-current");
+  }
+  updateManualPolling();
+}
+
+function showSimulatorMode(mode) {
+  const manualVisible = mode === "manual";
+  state.activeSimulatorMode = manualVisible ? "manual" : "real-life";
+  elements.realLifeMode.hidden = manualVisible;
+  elements.manualMode.hidden = !manualVisible;
+  elements.realLifeModeButton.classList.toggle("is-active", !manualVisible);
+  elements.manualModeButton.classList.toggle("is-active", manualVisible);
+  elements.realLifeModeButton.setAttribute("aria-selected", String(!manualVisible));
+  elements.manualModeButton.setAttribute("aria-selected", String(manualVisible));
+
+  if (manualVisible) {
+    elements.manualDiagramMount.append(elements.diagramSection);
+  } else if (
+    elements.diagramSection.parentElement !==
+    elements.monitorBottomGrid.parentElement
+  ) {
+    elements.monitorBottomGrid.before(elements.diagramSection);
+  }
+
+  updateActiveDiagramHighlights();
+  updateManualPolling();
+}
+
+function setManualNotice(message, kind = "info") {
+  elements.manualNotice.textContent = message;
+  elements.manualNotice.className = `manual-notice notice notice-${kind}`;
+}
+
+function updateManualControls() {
+  const busy = manualState.manualActionInFlight;
+  const frozen = manualState.manualSession?.frozen_tick_duration_seconds !== null
+    && manualState.manualSession?.frozen_tick_duration_seconds !== undefined;
+  elements.manualTickDuration.disabled = busy || frozen;
+  elements.manualConfigureBtn.disabled = busy || frozen;
+  elements.manualResetBtn.disabled = busy;
+  const timerStatus = manualState.manualSession?.timer_status;
+  elements.manualStartTimerBtn.hidden = timerStatus !== "not-started";
+  elements.manualPauseTimerBtn.hidden = timerStatus !== "running";
+  elements.manualResumeTimerBtn.hidden = timerStatus !== "paused";
+  elements.manualStartTimerBtn.disabled = busy;
+  elements.manualPauseTimerBtn.disabled = busy;
+  elements.manualResumeTimerBtn.disabled = busy;
+  for (const button of elements.manualInputButtons) {
+    button.disabled = busy;
+  }
+}
+
+function isManualViewActive() {
+  return !elements.simulatorView.hidden && state.activeSimulatorMode === "manual";
+}
+
+function updateManualPolling() {
+  if (isManualViewActive()) {
+    if (manualState.pollingTimer === null) {
+      manualState.viewGeneration += 1;
+      void pollManualSession();
+      manualState.pollingTimer = window.setInterval(() => {
+        void pollManualSession();
+      }, 1000);
+    }
+    return;
+  }
+
+  if (manualState.pollingTimer !== null) {
+    manualState.viewGeneration += 1;
+    window.clearInterval(manualState.pollingTimer);
+    manualState.pollingTimer = null;
+  }
+}
+
+async function pollManualSession() {
+  if (
+    !isManualViewActive()
+    || manualState.statusRequestInFlight
+    || manualState.manualActionInFlight
+  ) {
+    return;
+  }
+
+  manualState.statusRequestInFlight = true;
+  const startingRevision = manualState.snapshotRevision;
+  const startingViewGeneration = manualState.viewGeneration;
+  try {
+    const snapshot = await requestJson(API.manualStatus);
+    if (
+      isManualViewActive()
+      && !manualState.manualActionInFlight
+      && manualState.viewGeneration === startingViewGeneration
+      && manualState.snapshotRevision === startingRevision
+    ) {
+      const isInitialSnapshot = manualState.manualSession === null;
+      renderManualSession(snapshot);
+      if (isInitialSnapshot) {
+        setManualNotice("Manual Input session loaded from the Python backend.", "info");
+      }
+    }
+  } catch (error) {
+    if (
+      isManualViewActive()
+      && manualState.viewGeneration === startingViewGeneration
+      && !manualState.manualActionInFlight
+    ) {
+      setManualNotice(
+        error.message || "Unable to refresh the Manual Input session.",
+        "error",
+      );
+    }
+  } finally {
+    manualState.statusRequestInFlight = false;
+    if (
+      isManualViewActive()
+      && manualState.viewGeneration !== startingViewGeneration
+      && !manualState.manualActionInFlight
+    ) {
+      window.setTimeout(() => {
+        void pollManualSession();
+      }, 0);
+    }
+  }
+}
+
+function renderManualSession(snapshot) {
+  manualState.manualSession = snapshot;
+  manualState.snapshotRevision += 1;
+  elements.manualCurrentState.textContent = snapshot.current_state;
+  elements.manualSelectedDuration.textContent =
+    `${snapshot.selected_tick_duration_seconds} seconds`;
+  const frozen = snapshot.frozen_tick_duration_seconds;
+  if (frozen !== null) {
+    manualState.tickDurationDraftDirty = false;
+  }
+  if (!manualState.tickDurationDraftDirty) {
+    elements.manualTickDuration.value = String(
+      snapshot.selected_tick_duration_seconds,
+    );
+  }
+  elements.manualFrozenDuration.textContent = frozen === null
+    ? "Not frozen"
+    : `${frozen} seconds`;
+  elements.manualElapsedTime.textContent = snapshot.timing_status === "not-issued"
+    ? "Not issued"
+    : formatManualSeconds(snapshot.elapsed_seconds);
+  elements.manualRemainingTime.textContent = snapshot.remaining_seconds === null
+    ? "Not issued"
+    : formatManualSeconds(snapshot.remaining_seconds);
+  elements.manualTotalValidity.textContent = snapshot.total_validity_seconds === null
+    ? "Not issued"
+    : formatManualSeconds(snapshot.total_validity_seconds);
+  const timerStatusLabels = {
+    "not-issued": "Not issued",
+    "not-started": "Not started",
+    running: "Running",
+    paused: "Paused",
+    stopped: "Stopped",
+  };
+  elements.manualTimerStatus.textContent =
+    timerStatusLabels[snapshot.timer_status] || "Unknown";
+  elements.manualTimeUntilNextTick.textContent =
+    snapshot.time_until_next_tick_seconds === null
+      ? "—"
+      : formatManualSeconds(snapshot.time_until_next_tick_seconds);
+  elements.manualActiveTickCount.textContent = String(snapshot.active_tick_count);
+  elements.manualStepCount.textContent = String(snapshot.step_count);
+  elements.manualDurationStatus.textContent = frozen === null
+    ? `Selected duration: ${snapshot.selected_tick_duration_seconds} seconds. It freezes after the first processed input.`
+    : `TICK duration frozen at ${frozen} seconds. Reset Simulation to configure a new duration.`;
+
+  const transition = snapshot.latest_transition;
+  elements.manualTransitionEmpty.hidden = Boolean(transition);
+  elements.manualLatestTransition.hidden = !transition;
+  if (transition) {
+    elements.manualPreviousState.textContent = transition.previous_state;
+    elements.manualLastInput.textContent = transition.input;
+    elements.manualLastOutput.textContent = transition.output;
+    elements.manualNextState.textContent = transition.next_state;
+    elements.manualTransitionStep.textContent = String(transition.step);
+    elements.manualOutputMeaning.textContent =
+      OUTPUT_MEANINGS[transition.output] || "No additional external action was performed.";
+  }
+  updateManualControls();
+  updateActiveDiagramHighlights();
+}
+
+function formatManualSeconds(seconds) {
+  return `${formatClock(seconds)} (${seconds} seconds)`;
+}
+
+async function applyManualConfiguration(event) {
+  event.preventDefault();
+  if (manualState.manualActionInFlight) return;
+  const duration = Number(elements.manualTickDuration.value);
+  if (!Number.isSafeInteger(duration) || duration <= 0) {
+    setManualNotice("Enter a positive whole-number TICK duration.", "error");
+    elements.manualTickDuration.focus();
+    return;
+  }
+
+  manualState.manualActionInFlight = true;
+  updateManualControls();
+  try {
+    const snapshot = await requestJson(API.manualConfigure, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tick_duration_seconds: duration }),
+    });
+    manualState.tickDurationDraftDirty = false;
+    renderManualSession(snapshot);
+    setManualNotice(
+      `TICK duration configured to ${snapshot.selected_tick_duration_seconds} seconds.`,
+      "success",
+    );
+  } catch (error) {
+    setManualNotice(
+      error.message || "Unable to configure the TICK duration.",
+      "error",
+    );
+  } finally {
+    manualState.manualActionInFlight = false;
+    updateManualControls();
+  }
+}
+
+async function submitManualInput(inputSymbol) {
+  if (manualState.manualActionInFlight) return;
+  manualState.manualActionInFlight = true;
+  updateManualControls();
+  try {
+    const response = await requestJson(API.manualInput, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: inputSymbol }),
+    });
+    renderManualSession(response.snapshot);
+    setManualNotice(
+      `Processed ${response.transition.input}: ${response.transition.output}.`,
+      "success",
+    );
+  } catch (error) {
+    setManualNotice(
+      error.message || "Unable to process the Manual Input symbol.",
+      "error",
+    );
+  } finally {
+    manualState.manualActionInFlight = false;
+    updateManualControls();
+  }
+}
+
+async function resetManualSimulation() {
+  if (manualState.manualActionInFlight) return;
+  if (!window.confirm("Reset only the Manual Input simulation?")) return;
+  manualState.manualActionInFlight = true;
+  updateManualControls();
+  try {
+    const snapshot = await requestJson(API.manualReset, { method: "POST" });
+    manualState.tickDurationDraftDirty = false;
+    renderManualSession(snapshot);
+    setManualNotice(
+      "Manual simulation reset. The selected TICK duration is preserved.",
+      "success",
+    );
+  } catch (error) {
+    setManualNotice(
+      error.message || "Unable to reset the Manual Input simulation.",
+      "error",
+    );
+  } finally {
+    manualState.manualActionInFlight = false;
+    updateManualControls();
+  }
+}
+
+async function performManualTimerAction(endpoint, action) {
+  if (manualState.manualActionInFlight) return;
+  manualState.manualActionInFlight = true;
+  updateManualControls();
+  try {
+    const snapshot = await requestJson(endpoint, { method: "POST" });
+    renderManualSession(snapshot);
+    setManualNotice(`Manual timer ${action}.`, "success");
+  } catch (error) {
+    const message = error.status === 409
+      ? `Timer action conflict: ${error.message}`
+      : error.message || `Unable to ${action} the Manual timer.`;
+    setManualNotice(message, "error");
+  } finally {
+    manualState.manualActionInFlight = false;
+    updateManualControls();
+  }
 }
 
 async function refreshSession() {
@@ -279,7 +645,7 @@ function renderMonitor(monitor) {
     state.diagramSignature = signature;
     renderDiagram(monitor.states, monitor.mappings);
   }
-  updateDiagramHighlights(monitor);
+  updateActiveDiagramHighlights();
   if (!state.selectedMapping) {
     elements.selectedTransition.textContent =
       "Select a transition to inspect its source, input, output, and destination.";
@@ -638,7 +1004,7 @@ function selectEdge(key, mappings) {
   const labels = mappings.map(mappingLabel).join("  ·  ");
   elements.selectedTransition.textContent =
     `${mappings[0].state} → ${mappings[0].next_state}  |  ${labels}`;
-  updateDiagramHighlights(state.monitor);
+  updateActiveDiagramHighlights();
   renderMappingRows();
 }
 
@@ -647,16 +1013,31 @@ function selectMapping(mapping) {
   state.selectedEdge = `${mapping.state}\u0000${mapping.next_state}`;
   elements.selectedTransition.textContent =
     `${mapping.state}  ·  ${mapping.input} / ${mapping.output}  →  ${mapping.next_state}`;
-  updateDiagramHighlights(state.monitor);
+  updateActiveDiagramHighlights();
   renderMappingRows();
 }
 
-function updateDiagramHighlights(monitor) {
-  if (!monitor) return;
+function updateActiveDiagramHighlights() {
+  const session = state.activeSimulatorMode === "manual"
+    ? manualState.manualSession
+    : state.monitor;
+  updateDiagramHighlights(session);
+}
+
+function updateDiagramHighlights(session) {
+  const latest = session
+    ? session.latest_transition || session.last_result
+    : null;
   for (const node of elements.diagramLayer.querySelectorAll(".node")) {
-    node.classList.toggle("current", node.dataset.state === monitor.current_state);
+    node.classList.toggle(
+      "current",
+      node.dataset.state === session?.current_state,
+    );
+    node.classList.toggle(
+      "previous",
+      node.dataset.state === latest?.previous_state,
+    );
   }
-  const latest = monitor.last_result;
   const latestKey = latest
     ? `${latest.previous_state}\u0000${latest.next_state}`
     : null;
@@ -867,6 +1248,41 @@ elements.otpInput.addEventListener("input", () => {
 });
 elements.resetBtn.addEventListener("click", () => {
   void resetDemo();
+});
+elements.simulatorNavButton.addEventListener("click", () => {
+  showMainView("simulator");
+});
+elements.transitionTableNavButton.addEventListener("click", () => {
+  showMainView("transition-table");
+});
+elements.realLifeModeButton.addEventListener("click", () => {
+  showSimulatorMode("real-life");
+});
+elements.manualModeButton.addEventListener("click", () => {
+  showSimulatorMode("manual");
+});
+elements.manualConfigurationForm.addEventListener("submit", (event) => {
+  void applyManualConfiguration(event);
+});
+elements.manualTickDuration.addEventListener("input", () => {
+  manualState.tickDurationDraftDirty = true;
+});
+for (const button of elements.manualInputButtons) {
+  button.addEventListener("click", () => {
+    void submitManualInput(button.dataset.manualInput);
+  });
+}
+elements.manualResetBtn.addEventListener("click", () => {
+  void resetManualSimulation();
+});
+elements.manualStartTimerBtn.addEventListener("click", () => {
+  void performManualTimerAction(API.manualTimerStart, "started");
+});
+elements.manualPauseTimerBtn.addEventListener("click", () => {
+  void performManualTimerAction(API.manualTimerPause, "paused");
+});
+elements.manualResumeTimerBtn.addEventListener("click", () => {
+  void performManualTimerAction(API.manualTimerResume, "resumed");
 });
 elements.stateFilter.addEventListener("change", renderMappingRows);
 elements.mappingSearch.addEventListener("input", renderMappingRows);

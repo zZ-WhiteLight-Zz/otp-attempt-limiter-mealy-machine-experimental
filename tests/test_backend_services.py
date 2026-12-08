@@ -87,6 +87,58 @@ class TestSessionFlows(unittest.IsolatedAsyncioTestCase):
         await self.manager.request_otp()
         return self.manager.current_session.otp_service.current_code
 
+    async def test_elapsed_time_is_none_before_otp_issuance(self):
+        status = await self.manager.user_status()
+
+        self.assertIsNone(status["time_elapsed_seconds"])
+
+    async def test_elapsed_time_starts_at_zero_and_tracks_active_timer(self):
+        await self._issue()
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            0,
+        )
+
+        self.clock.advance(37.8)
+
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            37,
+        )
+
+    async def test_elapsed_time_freezes_after_successful_verification(self):
+        code = await self._issue()
+        self.clock.advance(42.8)
+
+        status, result = await self.manager.verify(code)
+
+        self.assertEqual(result.output, OutputSymbol.GRANT_ACC)
+        self.assertEqual(status["time_elapsed_seconds"], 42)
+        self.clock.advance(60)
+        self.manager.timer_service.stop()
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            42,
+        )
+
+    async def test_elapsed_time_freezes_after_lockout(self):
+        code = await self._issue()
+        incorrect = "000000" if code != "000000" else "000001"
+        await self.manager.verify(incorrect)
+        await self.manager.verify(incorrect)
+        self.clock.advance(31.8)
+
+        status, result = await self.manager.verify(incorrect)
+
+        self.assertEqual(result.output, OutputSymbol.LOCK_ACC)
+        self.assertEqual(status["time_elapsed_seconds"], 31)
+        self.clock.advance(60)
+        self.manager.timer_service.stop()
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            31,
+        )
+
     async def test_successful_verification_invalidates_code_and_is_one_time(self):
         code = await self._issue()
 
@@ -203,15 +255,32 @@ class TestSessionFlows(unittest.IsolatedAsyncioTestCase):
         await self.manager.verify(incorrect)
         self.clock.advance(180)
         await self.manager.catch_up()
+        expired_status = await self.manager.user_status()
+        self.assertEqual(expired_status["time_elapsed_seconds"], 180)
+        self.assertEqual(expired_status["time_remaining_seconds"], 0)
 
         old_code = self.manager.current_session.otp_service.current_code
         _, result = await self.manager.resend()
         new_code = self.manager.current_session.otp_service.current_code
 
         self.assertEqual(result.next_state, State.W1_T3)
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            0,
+        )
         self.assertNotEqual(old_code, new_code)
         self.assertFalse(self.manager.current_session.otp_service.matches(old_code))
         self.assertTrue(self.manager.timer_service.snapshot().active)
+
+    async def test_request_after_expiration_restarts_elapsed_time(self):
+        await self._issue()
+        self.clock.advance(180)
+        await self.manager.catch_up()
+
+        status, result = await self.manager.request_otp()
+
+        self.assertEqual(result.output, OutputSymbol.SEND_SMS)
+        self.assertEqual(status["time_elapsed_seconds"], 0)
 
 
 class TestTimerCatchUp(unittest.IsolatedAsyncioTestCase):
@@ -262,6 +331,14 @@ class TestTimerCatchUp(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.manager.timer_service.snapshot().tick_count, 3)
         self.assertFalse(self.manager.timer_service.snapshot().active)
+        self.assertEqual(
+            (await self.manager.user_status())["time_elapsed_seconds"],
+            180,
+        )
+        self.assertEqual(
+            (await self.manager.user_status())["time_remaining_seconds"],
+            0,
+        )
 
     async def test_resend_invalidates_stale_timer_generation(self):
         session_id = self.manager.current_session.identity
@@ -311,6 +388,8 @@ class TestTimerCatchUp(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.manager.timer_service.snapshot().tick_count, 0)
         self.assertFalse(self.manager.timer_service.snapshot().active)
+        self.assertIsNone(monitor["time_elapsed_seconds"])
+        self.assertIsNone(self.manager.timer_service.snapshot().elapsed_seconds)
 
     async def test_exact_expiration_precedes_matching_verification(self):
         code = self.manager.current_session.otp_service.current_code

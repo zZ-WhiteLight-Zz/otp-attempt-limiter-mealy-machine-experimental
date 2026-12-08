@@ -16,6 +16,7 @@ class TimerSnapshot:
     tick_count: int
     seconds_until_next_tick: float | None
     seconds_until_expiration: float | None
+    elapsed_seconds: float | None
 
 
 class TimerService:
@@ -23,6 +24,7 @@ class TimerService:
 
     INTERVAL_SECONDS = 60.0
     TICK_COUNT = 3
+    MAX_VALIDITY_SECONDS = INTERVAL_SECONDS * TICK_COUNT
 
     def __init__(
         self,
@@ -37,6 +39,7 @@ class TimerService:
         self._session_identity: UUID | None = None
         self._generation = 0
         self._issued_at: float | None = None
+        self._frozen_elapsed_seconds: float | None = None
         self._tick_count = 0
         self._active = False
         self._task: asyncio.Task[None] | None = None
@@ -54,6 +57,7 @@ class TimerService:
         self._generation += 1
         self._session_identity = session_identity
         self._issued_at = self._clock()
+        self._frozen_elapsed_seconds = None
         self._tick_count = 0
         self._active = True
         task = asyncio.create_task(
@@ -65,6 +69,8 @@ class TimerService:
         return self._generation
 
     def stop(self) -> None:
+        if self._active and self._issued_at is not None:
+            self._frozen_elapsed_seconds = self._elapsed_at(self._clock())
         self._generation += 1
         self._active = False
         self._cancel_current_task()
@@ -73,6 +79,7 @@ class TimerService:
         self.stop()
         self._session_identity = None
         self._issued_at = None
+        self._frozen_elapsed_seconds = None
         self._tick_count = 0
 
     def is_current(self, session_identity: UUID, generation: int) -> bool:
@@ -110,9 +117,14 @@ class TimerService:
 
     def snapshot(self) -> TimerSnapshot:
         if self._issued_at is None:
-            return TimerSnapshot(False, 0, None, None)
+            return TimerSnapshot(False, 0, None, None, None)
 
         now = self._clock()
+        elapsed_seconds = (
+            self._elapsed_at(now)
+            if self._active
+            else self._frozen_elapsed_seconds
+        )
         seconds_until_next_tick = None
         if self._active and self._tick_count < self.TICK_COUNT:
             next_deadline = (
@@ -129,6 +141,15 @@ class TimerService:
             self._tick_count,
             seconds_until_next_tick,
             seconds_until_expiration,
+            elapsed_seconds,
+        )
+
+    def _elapsed_at(self, now: float) -> float:
+        if self._issued_at is None:
+            return 0.0
+        return min(
+            self.MAX_VALIDITY_SECONDS,
+            max(0.0, now - self._issued_at),
         )
 
     async def shutdown(self) -> None:

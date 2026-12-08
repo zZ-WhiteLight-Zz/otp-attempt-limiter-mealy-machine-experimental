@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from src.application.manual_session import ManualSession
 from src.application.session_manager import (
     SessionConflict,
     SessionManager,
@@ -15,6 +16,11 @@ from src.machine.alphabets import OutputSymbol
 from src.machine.mealy_machine import MachineResult
 from src.web.schemas import (
     ActionResponse,
+    ManualDurationRequest,
+    ManualInputRequest,
+    ManualInputResponse,
+    ManualSessionSnapshotResponse,
+    ManualTransitionResponse,
     MachineResultResponse,
     MonitorResponse,
     UserStatusResponse,
@@ -26,15 +32,23 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 def create_app(
     manager_factory: Callable[[], SessionManager] = SessionManager,
+    manual_session_factory: Callable[[], ManualSession] = ManualSession,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         manager = manager_factory()
-        application.state.session_manager = manager
+        manual_session: ManualSession | None = None
         try:
+            manual_session = manual_session_factory()
+            application.state.session_manager = manager
+            application.state.manual_session = manual_session
             yield
         finally:
-            await manager.shutdown()
+            try:
+                if manual_session is not None:
+                    await manual_session.shutdown()
+            finally:
+                await manager.shutdown()
 
     application = FastAPI(
         title="OTP Attempt Limiter — Local Demonstrator",
@@ -142,11 +156,129 @@ def create_app(
             raise HTTPException(status_code=503, detail=str(error)) from error
         return MonitorResponse(**monitor)
 
+    @application.get(
+        "/api/manual/status",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_status(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        snapshot = await _manual_session(request).snapshot()
+        return ManualSessionSnapshotResponse(**snapshot)
+
+    @application.post(
+        "/api/manual/configure",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_configure(
+        body: ManualDurationRequest,
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        try:
+            snapshot = await _manual_session(
+                request
+            ).configure_tick_duration_with_snapshot(
+                body.tick_duration_seconds
+            )
+        except ValueError as error:
+            status_code = (
+                409
+                if str(error) == "The TICK duration is frozen until reset."
+                else 422
+            )
+            raise HTTPException(
+                status_code=status_code,
+                detail=str(error),
+            ) from error
+        return ManualSessionSnapshotResponse(**snapshot)
+
+    @application.post(
+        "/api/manual/input",
+        response_model=ManualInputResponse,
+    )
+    async def manual_input(
+        body: ManualInputRequest,
+        request: Request,
+    ) -> ManualInputResponse:
+        result, snapshot = await _manual_session(
+            request
+        ).process_with_snapshot(body.input)
+        step = snapshot["step_count"]
+        if not isinstance(step, int) or isinstance(step, bool):
+            raise RuntimeError("The ManualSession returned an invalid step count.")
+        return ManualInputResponse(
+            transition=ManualTransitionResponse(
+                previous_state=result.current_state.value,
+                input=result.input_symbol.value,
+                output=result.output.value,
+                next_state=result.next_state.value,
+                step=step,
+            ),
+            snapshot=ManualSessionSnapshotResponse(**snapshot),
+        )
+
+    @application.post(
+        "/api/manual/reset",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_reset(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        snapshot = await _manual_session(request).reset()
+        return ManualSessionSnapshotResponse(**snapshot)
+
+    @application.post(
+        "/api/manual/timer/start",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_start(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).start_timer,
+        )
+
+    @application.post(
+        "/api/manual/timer/pause",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_pause(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).pause_timer,
+        )
+
+    @application.post(
+        "/api/manual/timer/resume",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_resume(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).resume_timer,
+        )
+
     return application
+
+
+async def _manual_timer_control(
+    control: Callable[[], Awaitable[dict[str, object]]],
+) -> ManualSessionSnapshotResponse:
+    try:
+        snapshot = await control()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return ManualSessionSnapshotResponse(**snapshot)
 
 
 def _manager(request: Request) -> SessionManager:
     return request.app.state.session_manager
+
+
+def _manual_session(request: Request) -> ManualSession:
+    return request.app.state.manual_session
 
 
 async def _run_action(

@@ -1,8 +1,24 @@
-from pydantic import BaseModel
+from typing import Literal
+
+from pydantic import BaseModel, Field, StrictInt
+
+from src.application.manual_session import MAX_SAFE_INTEGER, TICKS_PER_OTP
+from src.machine.alphabets import InputSymbol
 
 
 class VerifyRequest(BaseModel):
     code: str
+
+
+class ManualInputRequest(BaseModel):
+    input: InputSymbol
+
+
+class ManualDurationRequest(BaseModel):
+    tick_duration_seconds: StrictInt = Field(
+        gt=0,
+        le=MAX_SAFE_INTEGER // TICKS_PER_OTP,
+    )
 
 
 class MachineResultResponse(BaseModel):
@@ -21,6 +37,7 @@ class UserStatusResponse(BaseModel):
     tick_count: int
     time_remaining_seconds: int | None
     time_until_next_tick_seconds: int | None
+    time_elapsed_seconds: int | None
 
 
 class ActionResponse(BaseModel):
@@ -39,3 +56,39 @@ class MonitorResponse(UserStatusResponse):
     event_log: list[dict[str, object]]
     states: list[str]
     mappings: list[dict[str, str]]
+
+
+class ManualTransitionResponse(BaseModel):
+    previous_state: str
+    input: str
+    output: str
+    next_state: str
+    step: int
+
+
+class ManualSessionSnapshotResponse(BaseModel):
+    current_state: str
+    selected_tick_duration_seconds: int
+    frozen_tick_duration_seconds: int | None
+    total_validity_seconds: int | None
+    elapsed_seconds: int
+    remaining_seconds: int | None
+    timer_active: bool
+    timing_status: Literal["not-issued", "known"]
+    timer_status: Literal[
+        "not-issued",
+        "not-started",
+        "running",
+        "paused",
+        "stopped",
+    ]
+    time_until_next_tick_seconds: int | None
+    active_tick_count: int
+    step_count: int
+    latest_transition: ManualTransitionResponse | None
+    transition_history: list[ManualTransitionResponse]
+
+
+class ManualInputResponse(BaseModel):
+    transition: ManualTransitionResponse
+    snapshot: ManualSessionSnapshotResponse

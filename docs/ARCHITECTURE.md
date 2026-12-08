@@ -143,6 +143,16 @@ The mathematical machine does not count time. `T3`, `T2`, and `T1` are represent
 
 The timer service uses absolute monotonic deadlines at issuance +60, +120, and +180 seconds. Both its background task and API operations call the same catch-up routine. That routine serializes with the session lock, processes every overdue `TICK` through the input adapter and coordinator, and stops on expiration. Timer generations and session identities prevent callbacks from a previous OTP or reset session from changing the current machine. Tests use an injected fake clock and do not wait real minutes.
 
+### 7.1 Manual-session timer
+
+`ManualSession` has a separate, configurable timer and a separate `MealyMachine`. A formal `SEND_SMS` initializes a validity period of three selected intervals but does not start automatic scheduling. The external Start control begins one Python-owned timer task; Pause cancels scheduling while preserving the delay to the next `TICK`, and Resume continues from that delay.
+
+Automatic and user-submitted inputs are serialized by the ManualSession lock. If the manual request gets the lock first, it processes one formal TICK, invalidates the old timer generation, and schedules the next automatic TICK one full interval after the request; stale callbacks cannot process another TICK. If the scheduler gets the lock first, it matches a waiting manual request to the latest scheduled deadline at or before that request's time, processes that formal TICK, and returns its `MachineResult` and matching snapshot to the waiting request instead of processing a duplicate. The next automatic deadline is rebased to one full interval after the manual request, and subsequent overdue deadlines are still caught up. Manual TICKs between deadlines remain distinct inputs.
+
+The timer processes overdue automatic deadlines in sequence while holding the lock. A delay until 180 seconds on a 60-second interval therefore submits TICKs at the 60-, 120-, and 180-second deadlines, taking the machine to its corresponding expired state. Reaching zero wall-clock remaining time does not replace these formal transitions or stop catch-up before three validity TICKs. Manual ticks before Start advance initialized timing metadata without starting scheduling; ticks while paused leave the timer paused and preserve its next-tick delay. Manual time values use the injected monotonic clock while running and remain frozen while paused or stopped.
+
+Reset cancels the active timer task, awaits its completion, creates a fresh machine, and clears timing/history while preserving the selected interval. Application lifespan shutdown calls `ManualSession.shutdown()` and awaits all remaining manual timer tasks. This lifecycle is independent from `SessionManager` and the real-life `TimerService`.
+
 ## 8. Local API and session
 
 FastAPI exposes separate user and developer endpoints:
@@ -154,7 +164,19 @@ FastAPI exposes separate user and developer endpoints:
 - `GET /api/developer/monitor`
 - `POST /api/developer/reset`
 
-The same FastAPI application serves the two-panel interface at `/` and its HTML, CSS, and vanilla JavaScript assets from `/static/`. The user panel consumes only user endpoints; the developer panel consumes the monitor endpoint. Both panels poll the same in-memory session. The SVG and transition explorer use state and mapping data returned by the backend rather than a JavaScript transition table.
+It also exposes the independent Manual Input session:
+
+- `GET /api/manual/status`
+- `POST /api/manual/configure`
+- `POST /api/manual/input`
+- `POST /api/manual/reset`
+- `POST /api/manual/timer/start`
+- `POST /api/manual/timer/pause`
+- `POST /api/manual/timer/resume`
+
+The same FastAPI application serves the interface at `/` and its HTML, CSS, and vanilla JavaScript assets from `/static/`. The Real-Life user panel consumes user endpoints; its diagnostics panel consumes the monitor endpoint. Both read the same Real-Life session. Manual Input Mode uses its separate ManualSession endpoints and does not poll the Real-Life timer. The SVG and transition explorer use state and mapping data returned by the backend rather than a JavaScript transition table.
+
+The application lifespan creates one `ManualSession` independently from `SessionManager`. Each `create_app()` lifespan receives its own ManualSession instance; shutdown stops and awaits both services independently.
 
 The user endpoints do not return the generated OTP. Only the local developer monitor may display it, labeled `LOCAL DEMO ONLY`. Codes and submitted values are not written to event logs or persistent storage. The monitor obtains its 15 states and 75 state/input mappings directly from the Python machine definitions.
 
@@ -180,6 +202,7 @@ src/
 │   ├── demo_input_adapter.py
 │   └── demo_output_adapter.py
 ├── application/
+│   ├── manual_session.py
 │   ├── demo_session.py
 │   └── session_manager.py
 ├── services/
@@ -207,6 +230,7 @@ src/
     └── coordinator.py
 
 tests/
+├── test_manual_session.py
 ├── test_backend_services.py
 ├── test_web_api.py
 ├── test_transitions.py
@@ -223,3 +247,4 @@ tests/
 - [Complete state diagram](STATE_DIAGRAM.md) — the 15 states and 75 mappings.
 - [Presentation-friendly state diagram](PRESENTATION_STATE_DIAGRAM.md) — the same formal model in a less crowded view.
 - [Validation results](VALIDATION.md) — core validation and experimental integration-test results.
+- [ManualSession timer architecture](MANUAL_SESSION_ARCHITECTURE.md) — independent ManualSession ownership, automatic timer lifecycle, controls, and concurrency rules.

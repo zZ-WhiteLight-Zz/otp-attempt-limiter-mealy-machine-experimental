@@ -102,6 +102,9 @@ class DemoSession:
             "time_until_next_tick_seconds": self._whole_seconds(
                 timer.seconds_until_next_tick
             ),
+            "time_elapsed_seconds": self._whole_elapsed_seconds(
+                timer.elapsed_seconds
+            ),
         }
 
     def monitor(self, timer_service: TimerService) -> dict[str, object]:
@@ -142,6 +145,15 @@ class DemoSession:
     @staticmethod
     def _whole_seconds(value: float | None) -> int | None:
         return ceil(value) if value is not None else None
+
+    @staticmethod
+    def _whole_elapsed_seconds(value: float | None) -> int | None:
+        if value is None:
+            return None
+        return min(
+            int(TimerService.MAX_VALIDITY_SECONDS),
+            max(0, int(value)),
+        )
 
     @staticmethod
     def _timer_phase(state: State) -> str:
