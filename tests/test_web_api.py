@@ -3,7 +3,7 @@ import asyncio
 
 from httpx import ASGITransport, AsyncClient
 
-from src.application.manual_session import MAX_SAFE_INTEGER
+from src.application.manual_session import MAX_SAFE_INTEGER, ManualSession
 from src.application.session_manager import SessionManager
 from src.machine.alphabets import InputSymbol
 from src.machine.outputs import OUTPUTS
@@ -224,7 +224,83 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["selected_tick_duration_seconds"], 60)
         self.assertIsNone(snapshot["frozen_tick_duration_seconds"])
         self.assertEqual(snapshot["timing_status"], "not-issued")
+        self.assertEqual(snapshot["timer_status"], "not-issued")
         self.assertEqual(snapshot["transition_history"], [])
+
+    async def test_manual_timer_start_pause_and_resume_endpoints(self):
+        resume_before_pause = await self.client.post("/api/manual/timer/resume")
+        self.assertEqual(resume_before_pause.status_code, 409)
+
+        not_ready = await self.client.post("/api/manual/timer/start")
+        self.assertEqual(not_ready.status_code, 409)
+
+        issued = await self.client.post(
+            "/api/manual/input",
+            json={"input": InputSymbol.REQ_OTP.value},
+        )
+        self.assertEqual(issued.status_code, 200)
+        self.assertEqual(issued.json()["snapshot"]["timer_status"], "not-started")
+
+        pause_before_start = await self.client.post("/api/manual/timer/pause")
+        self.assertEqual(pause_before_start.status_code, 409)
+
+        started = await self.client.post("/api/manual/timer/start")
+        self.assertEqual(started.status_code, 200)
+        self.assertEqual(started.json()["timer_status"], "running")
+        self.assertTrue(started.json()["timer_active"])
+
+        resume_while_running = await self.client.post("/api/manual/timer/resume")
+        self.assertEqual(resume_while_running.status_code, 200)
+        self.assertEqual(resume_while_running.json()["timer_status"], "running")
+
+        paused = await self.client.post("/api/manual/timer/pause")
+        self.assertEqual(paused.status_code, 200)
+        self.assertEqual(paused.json()["timer_status"], "paused")
+        self.assertFalse(paused.json()["timer_active"])
+
+        resumed = await self.client.post("/api/manual/timer/resume")
+        self.assertEqual(resumed.status_code, 200)
+        self.assertEqual(resumed.json()["timer_status"], "running")
+        await self.client.post("/api/manual/reset")
+
+    async def test_application_shutdown_cancels_running_manual_timer(self):
+        sleep_started = asyncio.Event()
+        sleep_cancelled = asyncio.Event()
+
+        async def blocked_sleep(_delay: float) -> None:
+            sleep_started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                sleep_cancelled.set()
+                raise
+
+        manual_session = ManualSession(sleep=blocked_sleep)
+        app = create_app(manual_session_factory=lambda: manual_session)
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        client = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        )
+        try:
+            issued = await client.post(
+                "/api/manual/input",
+                json={"input": InputSymbol.REQ_OTP.value},
+            )
+            started = await client.post("/api/manual/timer/start")
+            self.assertEqual(issued.status_code, 200)
+            self.assertEqual(started.status_code, 200)
+            await sleep_started.wait()
+        finally:
+            await client.aclose()
+            await lifespan.__aexit__(None, None, None)
+
+        self.assertTrue(sleep_cancelled.is_set())
+        self.assertEqual(
+            (await manual_session.snapshot())["timer_status"],
+            "stopped",
+        )
 
     async def test_manual_duration_can_be_configured(self):
         response = await self.client.post(
@@ -402,6 +478,9 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
                 "/api/manual/input",
                 json={"input": InputSymbol.REQ_OTP.value},
             )
+            started = await client.post("/api/manual/timer/start")
+            self.assertEqual(started.status_code, 200)
+            self.assertEqual(started.json()["timer_status"], "running")
             await client.post(
                 "/api/manual/input",
                 json={"input": InputSymbol.TICK.value},

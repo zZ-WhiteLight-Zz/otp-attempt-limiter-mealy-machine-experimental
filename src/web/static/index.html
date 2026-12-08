@@ -196,7 +196,7 @@
             </div>
             <button id="resetBtn" class="button button-reset" type="button">
               <span aria-hidden="true">↻</span>
-              Reset demo
+              Reset Simulation
             </button>
           </div>
 
@@ -369,15 +369,186 @@
           aria-labelledby="manualModeButton"
           hidden
         >
-          <section class="manual-placeholder panel" aria-labelledby="manualModeTitle">
-            <p class="eyebrow">PYTHON-OWNED SIMULATION</p>
-            <h2 id="manualModeTitle">Manual Input Mode</h2>
-            <p>
-              Manual Input Mode will submit formal machine inputs to the Python
-              backend. Its input controls and API interactions will be added in
-              the next implementation step.
-            </p>
+          <div class="manual-mode-heading">
+            <div>
+              <p class="eyebrow">PYTHON-OWNED SIMULATION</p>
+              <h2 id="manualModeTitle">Manual Input Mode</h2>
+              <p>
+                Advance inputs manually, or start automatic TICKs. Pause to stop
+                progression temporarily; resume to continue from the preserved interval.
+              </p>
+            </div>
+            <button id="manualResetBtn" class="button button-reset manual-reset-button" type="button">
+              Reset Simulation
+            </button>
+          </div>
+
+          <p id="manualNotice" class="manual-notice" role="status" aria-live="polite">
+            Loading Manual Input session…
+          </p>
+
+          <div class="manual-controls-grid">
+            <section class="manual-card panel" aria-labelledby="manualConfigurationTitle">
+              <div>
+                <p class="eyebrow">SIMULATION SETUP</p>
+                <h3 id="manualConfigurationTitle">Simulation Configuration</h3>
+              </div>
+              <form id="manualConfigurationForm" class="manual-configuration-form" novalidate>
+                <label for="manualTickDuration">TICK duration in seconds</label>
+                <div class="manual-configuration-controls">
+                  <input
+                    id="manualTickDuration"
+                    name="tick_duration_seconds"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    value="60"
+                  >
+                  <button
+                    id="manualConfigureBtn"
+                    class="button button-primary"
+                    type="submit"
+                  >
+                    Apply Configuration
+                  </button>
+                </div>
+                <p id="manualDurationStatus" class="manual-field-note">
+                  The default duration is 60 seconds. It freezes after the first processed input.
+                </p>
+              </form>
+            </section>
+
+            <section class="manual-card panel" aria-labelledby="manualInputsTitle">
+              <div>
+                <p class="eyebrow">FORMAL INPUT ALPHABET</p>
+                <h3 id="manualInputsTitle">Machine Inputs</h3>
+              </div>
+              <div id="manualInputButtons" class="manual-input-buttons">
+                <button class="button manual-input-button" data-manual-input="REQ_OTP" type="button">
+                  REQ_OTP
+                </button>
+                <button class="button manual-input-button" data-manual-input="OTP_OK" type="button">
+                  OTP_OK
+                </button>
+                <button class="button manual-input-button" data-manual-input="OTP_BAD" type="button">
+                  OTP_BAD
+                </button>
+                <button class="button manual-input-button" data-manual-input="RESEND" type="button">
+                  RESEND
+                </button>
+                <button class="button manual-input-button" data-manual-input="TICK" type="button">
+                  TICK
+                </button>
+              </div>
+              <div class="manual-timer-controls" aria-labelledby="manualTimerControlsTitle">
+                <h4 id="manualTimerControlsTitle">Automatic timer controls</h4>
+                <div class="manual-timer-control-buttons">
+                  <button
+                    id="manualStartTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="start"
+                    type="button"
+                    hidden
+                  >
+                    Start Timer
+                  </button>
+                  <button
+                    id="manualPauseTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="pause"
+                    type="button"
+                    hidden
+                  >
+                    Pause
+                  </button>
+                  <button
+                    id="manualResumeTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="resume"
+                    type="button"
+                    hidden
+                  >
+                    Resume
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="manual-card panel" aria-labelledby="manualCurrentTitle">
+            <div class="manual-section-heading">
+              <div>
+                <p class="eyebrow">BACKEND SESSION SNAPSHOT</p>
+                <h3 id="manualCurrentTitle">Current Simulation</h3>
+              </div>
+            </div>
+            <dl class="manual-metrics">
+              <div>
+                <dt>Current state</dt>
+                <dd id="manualCurrentState">—</dd>
+              </div>
+              <div>
+                <dt>Selected TICK duration</dt>
+                <dd id="manualSelectedDuration">—</dd>
+              </div>
+              <div>
+                <dt>Frozen TICK duration</dt>
+                <dd id="manualFrozenDuration">—</dd>
+              </div>
+              <div>
+                <dt>Elapsed time</dt>
+                <dd id="manualElapsedTime">—</dd>
+              </div>
+              <div>
+                <dt>Remaining time</dt>
+                <dd id="manualRemainingTime">—</dd>
+              </div>
+              <div>
+                <dt>Total validity</dt>
+                <dd id="manualTotalValidity">—</dd>
+              </div>
+              <div>
+                <dt>Timer status</dt>
+                <dd id="manualTimerStatus">—</dd>
+              </div>
+              <div>
+                <dt>Time until next TICK</dt>
+                <dd id="manualTimeUntilNextTick">—</dd>
+              </div>
+              <div>
+                <dt>Active TICK count</dt>
+                <dd id="manualActiveTickCount">—</dd>
+              </div>
+              <div>
+                <dt>Processed inputs</dt>
+                <dd id="manualStepCount">—</dd>
+              </div>
+            </dl>
           </section>
+
+          <section class="manual-card panel" aria-labelledby="manualTransitionTitle">
+            <div class="manual-section-heading">
+              <div>
+                <p class="eyebrow">PYTHON TRANSITION RESULT</p>
+                <h3 id="manualTransitionTitle">Latest Transition</h3>
+              </div>
+            </div>
+            <p id="manualTransitionEmpty" class="manual-empty-transition">
+              No inputs have been processed in this simulation yet.
+            </p>
+            <div id="manualLatestTransition" class="manual-transition-result" hidden>
+              <div class="manual-transition-flow">
+                <div><span>Previous state</span><strong id="manualPreviousState">—</strong></div>
+                <div><span>Input</span><strong id="manualLastInput">—</strong></div>
+                <div><span>Output</span><strong id="manualLastOutput">—</strong></div>
+                <div><span>Next state</span><strong id="manualNextState">—</strong></div>
+                <div><span>Step</span><strong id="manualTransitionStep">—</strong></div>
+              </div>
+              <p id="manualOutputMeaning" class="manual-output-meaning"></p>
+            </div>
+          </section>
+
           <div id="manualDiagramMount" class="manual-diagram-mount"></div>
         </section>
       </section>

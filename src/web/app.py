@@ -37,12 +37,18 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         manager = manager_factory()
+        manual_session: ManualSession | None = None
         try:
+            manual_session = manual_session_factory()
             application.state.session_manager = manager
-            application.state.manual_session = manual_session_factory()
+            application.state.manual_session = manual_session
             yield
         finally:
-            await manager.shutdown()
+            try:
+                if manual_session is not None:
+                    await manual_session.shutdown()
+            finally:
+                await manager.shutdown()
 
     application = FastAPI(
         title="OTP Attempt Limiter — Local Demonstrator",
@@ -221,7 +227,50 @@ def create_app(
         snapshot = await _manual_session(request).reset()
         return ManualSessionSnapshotResponse(**snapshot)
 
+    @application.post(
+        "/api/manual/timer/start",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_start(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).start_timer,
+        )
+
+    @application.post(
+        "/api/manual/timer/pause",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_pause(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).pause_timer,
+        )
+
+    @application.post(
+        "/api/manual/timer/resume",
+        response_model=ManualSessionSnapshotResponse,
+    )
+    async def manual_timer_resume(
+        request: Request,
+    ) -> ManualSessionSnapshotResponse:
+        return await _manual_timer_control(
+            _manual_session(request).resume_timer,
+        )
+
     return application
+
+
+async def _manual_timer_control(
+    control: Callable[[], Awaitable[dict[str, object]]],
+) -> ManualSessionSnapshotResponse:
+    try:
+        snapshot = await control()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return ManualSessionSnapshotResponse(**snapshot)
 
 
 def _manager(request: Request) -> SessionManager:

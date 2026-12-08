@@ -75,6 +75,14 @@ class ManualSessionSnapshotResponse(BaseModel):
     remaining_seconds: int | None
     timer_active: bool
     timing_status: Literal["not-issued", "known"]
+    timer_status: Literal[
+        "not-issued",
+        "not-started",
+        "running",
+        "paused",
+        "stopped",
+    ]
+    time_until_next_tick_seconds: int | None
     active_tick_count: int
     step_count: int
     latest_transition: ManualTransitionResponse | None

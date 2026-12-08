@@ -119,7 +119,7 @@ Display these five input controls together in one Inputs section:
 
 Do not introduce a second collapsible input toolbar. Each input must be submitted individually to the Python-owned manual session using `POST /api/manual/input`. The frontend must not implement a separate hardcoded JavaScript transition or output function.
 
-The Manual Input Mode API is additive and is **planned, not yet implemented**:
+The Manual Input Mode API is additive and implemented:
 
 | Endpoint | Request | Behavior and response |
 |---|---|---|
@@ -127,24 +127,28 @@ The Manual Input Mode API is additive and is **planned, not yet implemented**:
 | `POST /api/manual/configure` | `{ "tick_duration_seconds": 30 }` | Configures the selected positive whole-number TICK duration before the first successfully processed input; returns the updated snapshot. |
 | `POST /api/manual/input` | `{ "input": "OTP_BAD" }` | Processes exactly one formal input through the session's Python MealyMachine. Returns the actual transition result and the updated ManualSession snapshot. |
 | `POST /api/manual/reset` | None | Resets only the ManualSession and returns its fresh snapshot. This is an out-of-band operation, not a formal machine input. |
+| `POST /api/manual/timer/start` | None | Starts automatic TICK scheduling after `SEND_SMS` initializes a validity period. Returns the updated snapshot. |
+| `POST /api/manual/timer/pause` | None | Pauses automatic TICK scheduling and preserves the time remaining until the next scheduled TICK. Returns the updated snapshot. |
+| `POST /api/manual/timer/resume` | None | Resumes automatic TICK scheduling from the preserved interval remainder. Returns the updated snapshot. |
 
-The input response contains the Python result (`previous_state`, `input`, `output`, and `next_state`) and the updated session snapshot, including the latest transition and ordered history with step numbers. The snapshot exposes current state, selected and frozen TICK durations, total validity when available, elapsed and remaining seconds, timer active state, timing status, active tick count, step count, latest transition, and transition history. The frontend submits configuration, inputs, and reset requests, then presents the returned data; it does not supply or recreate the machine's current state.
+The input response contains the Python result (`previous_state`, `input`, `output`, and `next_state`) and the updated session snapshot, including the latest transition and ordered history with step numbers. The snapshot exposes current state, selected and frozen TICK durations, total validity when available, elapsed and remaining seconds, timer active state, timing status, timer status, time until the next TICK when applicable, active tick count, step count, latest transition, and transition history. Timer status is `not-issued`, `not-started`, `running`, `paused`, or `stopped`. The frontend submits configuration, inputs, timer controls, and reset requests, then presents the returned data; it does not supply or recreate the machine's current state.
 
-The read-only `GET /api/simulator/model` endpoint is also planned for the State Diagram and Transition Table to obtain the formal states and mappings from Python. It does not process inputs or mutate either session. Neither this model endpoint nor the manual endpoints are implemented by the current web API.
+The read-only `GET /api/simulator/model` endpoint is planned for the State Diagram and Transition Table to obtain the formal states and mappings from Python. It does not process inputs or mutate either session.
 
 ### Manual timer behavior
 
-- A manual `TICK` submits exactly one `TICK` symbol to the Python machine; one click must not batch multiple ticks.
+- Each manual `TICK` action corresponds to exactly one formal `TICK` transition; one action must not batch multiple transitions. At a race with the automatic scheduler, the action may reuse the matching automatic transition rather than process a duplicate.
 - Each processed `TICK` advances the formal state according to the machine's existing transition function.
-- Python's `ManualSession` owns the machine, timing metadata, latest transition, and transition history for Manual Input Mode. It processes inputs serially and returns the actual Python transition and updated snapshot.
-- Manual Input Mode has no background timer; elapsed and remaining values change only in response to successfully processed manual inputs.
-- Only a successfully processed `SEND_SMS` output starts or restarts the manual validity timer.
-- Each `TICK` processed while the manual timer is active advances manual validity elapsed time by exactly the frozen configured positive whole-number duration. Remaining validity is reduced by the same duration.
-- A `TICK` submitted while the timer is inactive still goes through the Python machine, but does not advance OTP-validity elapsed time.
+- Python's `ManualSession` owns the machine, timing metadata, timer task, latest transition, and transition history for Manual Input Mode. It processes inputs serially and returns the actual Python transition and updated snapshot.
+- A successfully processed `SEND_SMS` initializes or restarts the manual validity period but leaves its timer `not-started`. Automatic scheduling begins only after the external **Start Timer** control.
+- Start, Pause, and Resume are simulator controls, not formal machine inputs. Starting schedules one Python-owned `TICK` per frozen interval. Pausing cancels the scheduled task and preserves the remaining interval; resuming continues from that remainder.
+- While the timer is running, elapsed validity advances from the injected monotonic clock and remaining validity counts down. Every overdue automatic deadline is processed in order through the Python MealyMachine and recorded in the ordered transition history. If execution is delayed until 180 seconds on a 60-second interval, the scheduler submits the 60-, 120-, and 180-second TICKs and reaches the corresponding expired state. Wall-clock remaining time reaching zero does not replace any formal TICK or stop catch-up before three validity TICKs.
+- Before Start, a manual `TICK` advances initialized timing metadata by one logical interval without starting automatic scheduling. While paused, it advances simulation metadata but keeps the timer paused and leaves the preserved next-tick delay unchanged. After the timer stops, further TICK inputs still reach the formal machine, while timer metadata remains within its validity bounds and no longer advances.
+- Manual and automatic inputs share one asyncio lock. If the manual request gets the lock first, its TICK is processed and the timer task is invalidated; the next automatic deadline is one full interval after the request. If the automatic scheduler gets the lock first, it claims a waiting manual request for the latest scheduled deadline at or before that request's time, then associates the resulting `MachineResult` and matching snapshot with the request. When the request obtains the lock, it receives that result instead of processing another TICK. The next automatic deadline is rebased to one full interval after the request; any subsequent overdue deadlines are still caught up. For a 60-second interval, requests at 65 and 90 seconds match the 60-second deadline; a request at 120 seconds matches the 120-second deadline. A stale timer callback cannot add another TICK for the claimed deadline.
 - Once three `TICK` transitions expire the OTP, elapsed validity remains capped at the selected total duration and remaining validity remains exactly zero.
 - The third `TICK` from an active T3 state follows the existing formal transition to the corresponding `expired_W0`, `expired_W1`, or `expired_W2` state.
 - Further `TICK` inputs may still be processed by the formal machine to demonstrate its defined behavior, but they do not increase elapsed validity or produce negative remaining time.
-- A `SEND_SMS` output caused by a formal resend starts a fresh validity interval using the same frozen duration.
+- A `SEND_SMS` output caused by a formal resend initializes a fresh validity interval using the same frozen duration; automatic timing again waits for Start Timer.
 - Display elapsed validity capped at the selected total duration, and remaining validity as `max(0, total validity - elapsed validity)`.
 
 These are external simulation-time rules. They do not alter or replace the Python machine's transition semantics.
@@ -219,7 +223,7 @@ ApplicationShell
 | Real-Life user experience | Existing user request, resend, verify, and status endpoints | `SessionManager` owns the current `DemoSession`, which owns its own `MealyMachine`. The backend owns OTP generation/comparison and the automatic real-life timer. The user panel displays elapsed and remaining time. |
 | Real-Life diagnostics | `GET /api/developer/monitor` | Reads the same Real-Life session; it is diagnostic-only and may expose the generated code labeled `LOCAL DEMO ONLY`. Displays tick count and timer status/latest timer event, without duplicating user-panel elapsed/remaining values. The response requires the additive `time_elapsed_seconds` enhancement described above. |
 | Real-Life reset | `POST /api/developer/reset` | Replaces only the Real-Life demo session and resets its timer using `SessionManager.reset()`. |
-| Manual Input Mode | Planned `GET /api/manual/status`, `POST /api/manual/configure`, `POST /api/manual/input`, and `POST /api/manual/reset` | A Python `ManualSession` owns its independent `MealyMachine`, selected/frozen TICK duration, elapsed/remaining timing metadata, and transition history. Each submitted input is processed by Python; no background timer runs for this session. |
+| Manual Input Mode | `GET /api/manual/status`, `POST /api/manual/configure`, `POST /api/manual/input`, `POST /api/manual/reset`, and the Start/Pause/Resume timer controls | A Python `ManualSession` owns its independent `MealyMachine`, selected/frozen TICK duration, timer scheduling, elapsed/remaining timing metadata, and transition history. Automatic TICKs are processed and recorded by Python. |
 | Transition Table | Planned `GET /api/simulator/model` | Displays formal mappings; it does not process inputs or mutate either mode's session. |
 
 Real-Life Mode and Manual Input Mode must never share machine instances, history, timer metadata, or reset operations. Manual inputs must not call or reset the Real-Life `SessionManager`; Real-Life actions must not change the ManualSession's machine state, trace, selected duration, or timer display. Both sessions use the same formal machine implementation, but each owns a separate instance. The Python backend is authoritative for every transition; vanilla JavaScript submits configuration/input/reset requests and presents returned data without implementing machine behavior.
@@ -252,7 +256,7 @@ Preserve exactly:
 - 75 output mappings.
 - All existing transition and output behavior.
 
-Manual TICK-duration configuration changes only how much external simulation time one manually submitted `TICK` represents. It does not change the formal machine's three `TICK` transitions, add a machine clock, or alter the Python transition/output functions. Python's `δ` and `λ` implementations remain the source of truth.
+Start, Pause, Resume, and Reset are external simulator controls, not formal machine inputs. Manual TICK-duration configuration changes only external simulation timing. It does not change the formal machine's three TICK transitions, add a machine clock, or alter Python's transition/output functions. Python's `δ` and `λ` implementations remain the source of truth.
 
 ## 12. Implementation constraints and acceptance checks
 
@@ -260,7 +264,7 @@ Manual TICK-duration configuration changes only how much external simulation tim
 - Do not add a separate hardcoded JavaScript Mealy machine.
 - Do not let a frontend failed-attempt counter control inputs or machine behavior. Any displayed level must be derived from the current formal state/result.
 - Reuse existing backend services, APIs, and shared frontend components wherever possible.
-- Do not describe a proposed behavior as an existing backend capability. In particular, adding `time_elapsed_seconds` to user status and developer monitor is a required additive backend enhancement; the ManualSession API endpoints described above are planned and not yet implemented. The existing Real-Life timer remains fixed at 60 seconds.
+- Do not describe a proposed behavior as an existing backend capability. In particular, adding `time_elapsed_seconds` to user status and developer monitor and the read-only simulator model endpoint remain required/planned enhancements. The ManualSession API and Python-owned timer controls are implemented. The existing Real-Life timer remains fixed at 60 seconds.
 - Keep Manual Input Mode's machine, selected/frozen duration, timing metadata, and history in its independent Python `ManualSession`; do not make the frontend the source of truth for these values.
 - Keep the generated OTP out of the user-facing panel and user API responses.
 - Ensure that each mode's reset and actions leave the other mode unchanged.
