@@ -1,0 +1,257 @@
+# OTP Mealy Machine Simulator — Redesign Specification
+
+**Status:** Approved — implementation baseline
+**Scope:** Frontend navigation, presentation, and mode behavior around the existing Python machine and services. This specification does not change the formal machine or claim that proposed frontend behavior is already implemented.
+
+## 1. Purpose and local-demo notice
+
+Redesign the experimental simulator as a clean, educational local demonstration with two distinct experiences:
+
+1. **Real-Life Mode** demonstrates an OTP authentication flow using the existing Python demo services and stateful user APIs.
+2. **Manual Input Mode** lets a learner submit formal machine symbols directly and inspect the resulting transitions.
+
+Clearly identify the entire application as a **local demonstration, not a production e-wallet authentication service**. Do not imply that it sends real SMS messages, authenticates real accounts, or is production-secure.
+
+## 2. Visual design
+
+- Use glacier blue, deep navy, and lemon yellow as the main colors.
+- Use glacier blue for active states and interactive elements.
+- Use lemon yellow for warnings and highlights.
+- Use subtle, full panel borders consistently; avoid excessive accent borders.
+- Keep the interface clean, minimal, and consistent across both modes and the transition table.
+
+## 3. Navigation and page structure
+
+Provide exactly two main navigation destinations:
+
+- **Simulator**
+- **Transition Table**
+
+Remove the separate Scenarios, Execution History, About, and State Diagram destinations. The State Diagram belongs inside the Simulator and is visible in both modes. The transition table remains a separate destination.
+
+Inside Simulator, provide two mutually exclusive views, **Real-Life Mode** and **Manual Input Mode**. Switching views must not reset or overwrite the other mode's session.
+
+## 4. Real-Life Mode
+
+### Purpose and layout
+
+Demonstrate a local OTP authentication experience using the existing Python backend. Use two vertically stacked panels:
+
+1. **User Authentication** — user-facing controls and feedback.
+2. **Machine Diagnostics** — developer-facing transition and machine details.
+
+### User Authentication panel
+
+Include:
+
+- OTP input field.
+- Request OTP, Verify OTP, and Resend OTP actions.
+- Time elapsed and time remaining.
+- Authentication feedback and warnings.
+- Clear expiration and lockout messages.
+
+Never display the generated OTP in this panel or return it through a user-facing response. Verification must submit the entered code to the Python backend, which uses the existing OTP comparator to decide whether to process `OTP_OK` or `OTP_BAD`. Do not use frontend buttons that simply assert a valid or invalid result.
+
+### Machine Diagnostics panel
+
+Include:
+
+- Transition trace and the current state, previous state, last input, and last output.
+- Failed-attempt level derived from the formal machine state.
+- Tick count and timer status or the latest timer event.
+- Generated OTP, prominently labeled **LOCAL DEMO ONLY**.
+- The complete live State Diagram.
+
+The diagnostics panel may display the generated code from the developer monitor endpoint. Keep it separate from the user-facing panel.
+
+Keep timer information organized to avoid duplication: the user panel displays elapsed and remaining time; diagnostics display tick count and timer status or the latest timer event, not another copy of the elapsed/remaining values.
+
+Display timer values as follows:
+
+- Before OTP issuance: elapsed and remaining validity are `--:--`.
+- During an active OTP: show actual elapsed and remaining validity.
+- After successful verification or account lockout: retain the frozen elapsed value, show timer status as **Stopped**, and mark remaining validity as not applicable.
+- After expiration: show elapsed validity as `03:00` and remaining validity as `00:00`.
+
+### Backend and timer behavior
+
+Use the existing `SessionManager`, `DemoSession`, `OtpService`, `TimerService`, `IntegrationCoordinator`, and user/developer APIs. The real-life timer retains its existing 60-second `TICK` interval and three-minute validity period; it is not configurable through the manual-mode duration control.
+
+The existing user endpoints are:
+
+- `POST /api/user/request-otp`
+- `POST /api/user/resend`
+- `POST /api/user/verify`
+- `GET /api/user/status`
+
+The existing developer endpoints are:
+
+- `GET /api/developer/monitor`
+- `POST /api/developer/reset`
+
+Use the user APIs for authentication actions and user-safe status. Use the developer monitor for machine diagnostics and the local-demo OTP. The existing timer service emits/catches up real-life ticks and the existing coordinator routes inputs through the machine.
+
+#### Required additive API enhancement — not an existing capability
+
+The current user status response exposes `tick_count`, `time_remaining_seconds`, and `time_until_next_tick_seconds`; it does not expose elapsed time. Add `time_elapsed_seconds` to both the user status response and developer monitor response. This is a required backend enhancement, not a field currently provided by the API.
+
+While a timer is active, calculate elapsed validity from the existing `TimerService` monotonic clock and OTP issuance timestamp, not from `tick_count` alone, and cap it at 180 seconds. This requires a small `TimerService` enhancement: when `stop()` is called because of successful verification or account lockout, capture and preserve elapsed validity at that exact stop event (for example, in a stored frozen elapsed value). Subsequent status and monitor requests must return that frozen value rather than recomputing from the advancing clock. When expiration is reached, freeze elapsed validity at the real-life maximum of 180 seconds.
+
+When a replacement OTP is successfully issued, reset elapsed validity to zero and start a new interval. When the demonstration session is reset, clear the OTP issuance timestamp and frozen elapsed value. Return `null` for `time_elapsed_seconds` when no OTP has ever been issued in the current session. The developer monitor must expose the same elapsed-time value through its response. This enhancement changes timer reporting only and must not change the formal machine.
+
+## 5. Manual Input Mode
+
+### Purpose and configuration
+
+Manual Input Mode teaches the formal Mealy machine directly; it does not create, compare, or verify an OTP code.
+
+Before a manual simulation starts, allow selection of a positive whole-number duration represented by one `TICK`. Default to **60 seconds**. Total validity is three times the selected duration. The selected duration is frozen after the first manual machine input is processed; changing it requires **Reset Simulation**, after which a new duration may be selected.
+
+### Inputs
+
+Display these five input controls together in one Inputs section:
+
+- `REQ_OTP`
+- `OTP_OK`
+- `OTP_BAD`
+- `RESEND`
+- `TICK`
+
+Do not introduce a second collapsible input toolbar. Every input must be processed by the Python Mealy machine using `POST /api/simulator/process`. The frontend must not implement a separate hardcoded JavaScript transition or output function.
+
+The existing process endpoint accepts a formal `state` and a non-empty list of input symbols, and returns transition rows. The existing `GET /api/simulator/model` endpoint exposes the transition and output mappings. The process endpoint does not retain a session, timer, or trace between calls; the manual frontend session supplies its current formal state on each request and stores the returned transition results for display. Passing a current state continues or restores that manual sequence; it does not redefine the formal initial state `q0`, which remains `IDLE`. The frontend must never introduce a new formal initial state and must not infer transition results locally.
+
+### Manual timer behavior
+
+- A manual `TICK` submits exactly one `TICK` symbol to the Python machine; one click must not batch multiple ticks.
+- Each processed `TICK` advances the formal state according to the machine's existing transition function.
+- Only a successfully processed `SEND_SMS` output starts or restarts the manual validity timer.
+- Each `TICK` processed while the manual timer is active advances manual validity elapsed time by exactly the frozen configured positive whole-number duration. Remaining validity is reduced by the same duration.
+- A `TICK` submitted while the timer is inactive still goes through the Python machine, but does not advance OTP-validity elapsed time.
+- Once three `TICK` transitions expire the OTP, elapsed validity remains capped at the selected total duration and remaining validity remains exactly zero.
+- The third `TICK` from an active T3 state follows the existing formal transition to the corresponding `expired_W0`, `expired_W1`, or `expired_W2` state.
+- Further `TICK` inputs may still be processed by the formal machine to demonstrate its defined behavior, but they do not increase elapsed validity or produce negative remaining time.
+- A `SEND_SMS` output caused by a formal resend starts a fresh validity interval using the same frozen duration.
+- Display elapsed validity capped at the selected total duration, and remaining validity as `max(0, total validity - elapsed validity)`.
+
+These are external simulation-time rules. They do not alter or replace the Python machine's transition semantics.
+
+### Manual display
+
+Show:
+
+- Selected/frozen TICK duration.
+- The single Inputs section.
+- Transition Monitor.
+- Failed-attempt level derived from the formal state, not from an independent counter.
+- Elapsed validity and remaining validity.
+- The complete live State Diagram.
+
+Show these timer values once in Manual Input Mode; do not repeat identical elapsed or remaining values in separate cards.
+
+## 6. Shared State Diagram
+
+Render the same reusable State Diagram component within both Simulator modes. It must:
+
+- Show all 15 formal states and the complete transition structure, not only visited transitions.
+- Obtain formal state and transition/output mappings from the Python-backed model/API, not from an independently maintained frontend machine.
+- Highlight the current state, previous state, and latest transition.
+- Group transitions with the same source and destination where appropriate to reduce visual clutter, while preserving the grouped input/output labels.
+- Update immediately after each processed input.
+
+The diagram is a view of the formal model and current session result; it is not an alternate transition engine.
+
+## 7. Transition Monitor
+
+Use one shared Transition Monitor component in both modes. Its content is limited to:
+
+- Transition trace.
+- Current state.
+- Previous state.
+- Last input.
+- Last output.
+
+Do not repeat these fields in separate diagnostic cards or panels. Other mode-specific information (such as OTP feedback, timer values, failed-attempt level, tick count, or the developer-only generated code) may appear in its designated panel, but must not create redundant copies of the monitor fields. Keep elapsed and remaining timer values in their designated mode panels only; do not repeat identical timer values in separate cards.
+
+## 8. Proposed frontend component structure
+
+The following is a proposed organization of responsibilities, not a claim that these component names or boundaries already exist:
+
+```text
+ApplicationShell
+├── LocalDemoNotice
+├── MainNavigation
+│   ├── Simulator
+│   └── TransitionTable
+└── SimulatorPage
+    ├── ModeSelector
+    ├── RealLifeMode
+    │   ├── UserAuthenticationPanel
+    │   └── MachineDiagnosticsPanel
+    │       ├── TransitionMonitor (shared component)
+    │       └── StateDiagram (shared component)
+    └── ManualInputMode
+        ├── ManualTimingConfiguration
+        ├── InputsPanel
+        ├── TransitionMonitor (shared component)
+        └── StateDiagram (shared component)
+```
+
+`TransitionMonitor` and `StateDiagram` are reusable components composed into both modes, not children exclusive to Manual Input Mode. They receive the selected mode's current session data. `RealLifeMode` and `ManualInputMode` use separate state containers/adapters so that a mode switch preserves each mode's own state. The Transition Table reads the formal mappings from the backend model endpoint rather than becoming another source of machine behavior.
+
+## 9. Mode APIs and session separation
+
+| Mode/view | Existing backend calls | Session/state responsibility |
+|---|---|---|
+| Real-Life user experience | User request, resend, verify, and status endpoints | `SessionManager` owns the current `DemoSession`; the backend owns the machine, generated OTP, OTP comparison, and real timer. The user panel displays elapsed and remaining time. |
+| Real-Life diagnostics | `GET /api/developer/monitor` | Reads the same backend demo session; it is diagnostic-only and may expose the generated code labeled `LOCAL DEMO ONLY`. Displays tick count and timer status/latest timer event, without duplicating user-panel elapsed/remaining values. The response requires the additive `time_elapsed_seconds` enhancement described above. |
+| Real-Life reset | `POST /api/developer/reset` | Replaces the existing backend demonstration session and resets its timer using `SessionManager.reset()`. |
+| Manual Input Mode | `GET /api/simulator/model`; `POST /api/simulator/process` for every submitted symbol | Manual UI owns its independent current-state value, trace, and timing metadata. The Python endpoint computes each transition but does not persist this session. |
+| Transition Table | `GET /api/simulator/model` | Displays formal mappings; it does not process inputs or mutate either mode's session. |
+
+Real-Life Mode and Manual Input Mode must not share mutable session state. Manual inputs must not call or reset the real-life `SessionManager`; real-life actions must not change the manual mode's current state, trace, selected duration, or timer display. Conversely, mode switching alone must not issue a reset.
+
+The current backend `SessionManager` contains one in-memory current demo session per application process, not a per-browser session store. The redesign must not claim per-user or multi-browser isolation that the existing backend does not provide. The deployment remains the existing local, single-worker demonstration unless backend session architecture is separately approved and implemented.
+
+## 10. Reset behavior
+
+Both modes provide a clearly labeled **Reset Simulation** action, scoped to the currently active mode:
+
+- **Real-Life Mode:** call `POST /api/developer/reset`. The existing manager invalidates the current OTP, resets its timer, and replaces the `DemoSession` with a fresh machine at `idle`. This is session replacement, not a formal machine input.
+- **Manual Input Mode:** reset only the manual session view to `idle`; clear its trace and latest transition, elapsed/remaining timer metadata, and frozen duration selection. Allow selection of a new duration before starting again. Do not call the real-life reset endpoint.
+
+Neither reset adds an input symbol or changes the formal machine. Do not use reset to mutate the formal transition/output tables.
+
+## 11. Formal machine invariants
+
+**ABSOLUTELY PRESERVE THE EXISTING FORMAL SPECIFICATION.** The six-tuple remains:
+
+`M = (Q, Σ, Δ, δ, λ, q0)`
+
+The formal initial state `q0` remains `IDLE`. The manual process endpoint may receive the caller's current state to continue or restore a simulation sequence; that state is not a new initial state. The frontend must never introduce a different formal initial state.
+
+Preserve exactly:
+
+- 15 states.
+- 5 input symbols.
+- 6 output symbols.
+- 75 transition mappings.
+- 75 output mappings.
+- All existing transition and output behavior.
+
+Manual TICK-duration configuration changes only how much external simulation time one manually submitted `TICK` represents. It does not change the formal machine's three `TICK` transitions, add a machine clock, or alter the Python transition/output functions. Python's `δ` and `λ` implementations remain the source of truth.
+
+## 12. Implementation constraints and acceptance checks
+
+- Keep the machine independent of frontend implementation details.
+- Do not add a separate hardcoded JavaScript Mealy machine.
+- Do not let a frontend failed-attempt counter control inputs or machine behavior. Any displayed level must be derived from the current formal state/result.
+- Reuse existing backend services, APIs, and shared frontend components wherever possible.
+- Do not describe a proposed frontend behavior as an existing backend capability. In particular, adding `time_elapsed_seconds` to user status and developer monitor is a required additive backend enhancement; manual timing/session metadata is frontend-owned with the current stateless process endpoint; the existing real-life timer remains fixed at 60 seconds.
+- Keep the generated OTP out of the user-facing panel and user API responses.
+- Ensure that each mode's reset and actions leave the other mode unchanged.
+- Ensure each manual input, including `TICK`, is processed by Python and that the UI reflects the returned result.
+- Freeze the selected positive whole-number TICK duration after the first manual input; only reset allows a new selection. Only a successfully processed `SEND_SMS` starts or restarts its timer.
+- Keep elapsed/remaining timer values in their designated display locations and avoid duplicate copies.
+- Ensure the diagram always includes the full machine while updating its highlights on each result.
+- Label the application as a local demonstration, not a production e-wallet authentication service.
